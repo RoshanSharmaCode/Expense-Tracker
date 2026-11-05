@@ -4,7 +4,7 @@ A full-stack **Expense Tracker and Finance Dashboard** built using the MERN stac
 
 ## 🚀 Live Demo
 
-**Try the application:** [Expense Tracker & Finance Dashboard](https://expense-tracker-fqu8.vercel.app/)
+**Try the application:** [Expense Tracker & Finance Dashboard](https://expense-tracker-fqu8.vercel.app/) 
 
 ## ✨ Features
 
@@ -14,12 +14,12 @@ A full-stack **Expense Tracker and Finance Dashboard** built using the MERN stac
 - Protected routes for authenticated users.
 - Persistent authentication using local storage or session storage.
 - Password change functionality.
-- Authenticated API requests using Bearer tokens.
+- Authenticated API requests using Bearer tokens. 
 
 ### 📊 Dashboard & Analytics
 - Overview of total balance, income, and expenses.
 - Financial statistics for recent transactions.
-- Savings rate calculation.
+- Savings rate calculation. 
 - Expense comparisons across time periods.
 - Recent transaction history.
 - Spending breakdown by category.
