@@ -1,5 +1,5 @@
 import con from "../config/db.js";
-import { z } from "zod";
+import { transactionSchema } from "../validators/transaction.validator.js";
 
 export const createTransactions = async (req, res) => {
   let client;
@@ -7,26 +7,13 @@ export const createTransactions = async (req, res) => {
 
   try {
     const user_id = req.user.id;
-    const { category_id, title, amount } = req.body;
+    const result = transactionSchema.safeParse(req.body);
 
-    if (typeof title !== "string" || title.trim().length === 0) {
+    if (result.success === false) {
       return res.status(400).json({
         success: false,
-        message: "Title must be string and cannot be empty.",
-      });
-    }
-
-    if (!Number.isInteger(category_id) || category_id <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Category_id must be a number and non empty.",
-      });
-    }
-
-    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Amount must be a valid number greater than zero.",
+        message: "Validation failed.",
+        error: result.error.issues,
       });
     }
 
@@ -39,7 +26,7 @@ export const createTransactions = async (req, res) => {
       `INSERT INTO transactions (user_id, category_id, title, amount)
         VALUES($1, $2, $3, $4)
         RETURNING id, user_id, category_id, title, amount`,
-      [user_id, category_id, title, amount],
+      [user_id, result.data.category_id, result.data.title, result.data.amount],
     );
 
     const summaryResult = await client.query(
