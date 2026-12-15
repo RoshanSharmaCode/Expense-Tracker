@@ -7,15 +7,7 @@ export const createTransactions = async (req, res) => {
 
   try {
     const user_id = req.user.id;
-    const result = transactionSchema.safeParse(req.body);
-
-    if (result.success === false) {
-      return res.status(400).json({
-        success: false,
-        message: "Validation failed.",
-        error: result.error.issues,
-      });
-    }
+    const result = transactionSchema.safeParse(req.validatedBody);
 
     client = await con.connect();
 
