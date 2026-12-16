@@ -1,13 +1,11 @@
 import con from "../config/db.js";
-import { transactionSchema } from "../validators/transaction.validator.js";
 
-export const createTransactions = async (req, res) => {
+export const createTransactions = async (req, res, next) => {
   let client;
   let transactionStarted = false;
 
   try {
     const user_id = req.user.id;
-    const result = transactionSchema.safeParse(req.validatedBody);
 
     client = await con.connect();
 
@@ -18,7 +16,12 @@ export const createTransactions = async (req, res) => {
       `INSERT INTO transactions (user_id, category_id, title, amount)
         VALUES($1, $2, $3, $4)
         RETURNING id, user_id, category_id, title, amount`,
-      [user_id, result.data.category_id, result.data.title, result.data.amount],
+      [
+        user_id,
+        req.validatedBody.category_id,
+        req.validatedBody.title,
+        req.validatedBody.amount,
+      ],
     );
 
     const summaryResult = await client.query(
@@ -48,7 +51,8 @@ export const createTransactions = async (req, res) => {
       },
     });
   } catch (error) {
-    console.log(error);
+    console.error(error);
+    error.status = 500;
 
     if (client && transactionStarted) {
       try {
@@ -59,10 +63,7 @@ export const createTransactions = async (req, res) => {
       }
     }
 
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   } finally {
     if (client) {
       client.release();
