@@ -79,34 +79,3 @@ export const getCurrentUser = async (req, res) => {
     },
   });
 };
-
-export const getAllUsers = async (req, res) => {
-  const result = await con.query("select id, name, email from users");
-
-  res.status(200).json({
-    success: true,
-    result: result.rows,
-  });
-};
-
-export const getUserById = async (req, res, next) => {
-  try {
-    const id = req.params.id;
-
-    const result = await con.query(
-      "select id, name, email from users where id = $1",
-      [id],
-    );
-
-    if (result.rows.length === 0) {
-      return next(new AppError("User not found.", 404));
-    }
-
-    res.status(200).json({
-      success: true,
-      result: result.rows[0],
-    });
-  } catch (error) {
-    next(error);
-  }
-};

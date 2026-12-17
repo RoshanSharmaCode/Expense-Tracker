@@ -1,6 +1,6 @@
-export const validateRequestMiddleware = (schema, source = "body") => {
+export const validateRequestMiddleware = (schema) => {
   return (req, res, next) => {
-    const result = schema.safeParse(req[source]);
+    const result = schema.safeParse(req.body);
 
     if (result.success === false) {
       return res.status(400).json({
@@ -10,8 +10,7 @@ export const validateRequestMiddleware = (schema, source = "body") => {
       });
     }
 
-    req[`validated${source.charAt(0).toUpperCase() + source.slice(1)}`] =
-      result.data;
+    req.validatedBody = result.data;
     next();
   };
 };
