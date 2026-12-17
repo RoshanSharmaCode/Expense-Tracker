@@ -1,40 +1,22 @@
 import con from "../config/db.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import AppError from "../utils/AppError.js";
 
-export const userRegistration = async (req, res) => {
+export const userRegistration = async (req, res, next) => {
   try {
-    const { name, email, password } = req.body;
-
-    if (!name || !email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: "All fields are required.",
-      });
-    }
-
-    if (password.length <= 6) {
-      return res.status(400).json({
-        success: false,
-        message: "Password length should be greater than 6 charcters.",
-      });
-    }
-
     const exists = await con.query("SELECT * from users where email = $1", [
-      email,
+      req.validatedBody.email,
     ]);
 
     if (exists.rows.length > 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Email alread exists.",
-      });
+      return next(new AppError("Email already exists.", 409));
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await bcrypt.hash(req.validatedBody.password, 10);
     const result = await con.query(
       "INSERT INTO users (name, email, password) VALUES ($1, $2, $3) RETURNING id, name, email, created_at",
-      [name, email, hashedPassword],
+      [req.validatedBody.name, req.validatedBody.email, hashedPassword],
     );
 
     res.status(201).json({
@@ -42,44 +24,28 @@ export const userRegistration = async (req, res) => {
       result: result.rows[0],
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
 
-export const loginUser = async (req, res) => {
+export const loginUser = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: "All fields are required.",
-      });
-    }
-
     const exists = await con.query(
       "SELECT id, name, email, password FROM users where email = $1",
-      [email],
+      [req.validatedBody.email],
     );
 
     if (exists.rows.length === 0) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid email or password.",
-      });
+      return next(new AppError("Invalid email or password.", 401));
     }
 
-    const match = await bcrypt.compare(password, exists.rows[0].password);
+    const match = await bcrypt.compare(
+      req.validatedBody.password,
+      exists.rows[0].password,
+    );
 
     if (!match) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid email or password.",
-      });
+      return next(new AppError("Invalid email or password.", 401));
     }
 
     const token = jwt.sign({ id: exists.rows[0].id }, process.env.JWT_SECRET, {
@@ -97,52 +63,33 @@ export const loginUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
 
 export const getCurrentUser = async (req, res) => {
-  try {
-    const user = req.user;
+  const user = req.user;
 
-    res.status(200).json({
-      success: true,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-      },
-    });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Database query failed",
-    });
-  }
+  res.status(200).json({
+    success: true,
+    user: {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+    },
+  });
 };
 
 export const getAllUsers = async (req, res) => {
-  try {
-    const result = await con.query("select id, name, email from users");
+  const result = await con.query("select id, name, email from users");
 
-    res.status(200).json({
-      success: true,
-      result: result.rows,
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: "Database query failed",
-    });
-  }
+  res.status(200).json({
+    success: true,
+    result: result.rows,
+  });
 };
 
-export const getUserById = async (req, res) => {
+export const getUserById = async (req, res, next) => {
   try {
     const id = req.params.id;
 
@@ -152,10 +99,7 @@ export const getUserById = async (req, res) => {
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found",
-      });
+      return next(new AppError("User not found.", 404));
     }
 
     res.status(200).json({
@@ -163,10 +107,6 @@ export const getUserById = async (req, res) => {
       result: result.rows[0],
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
