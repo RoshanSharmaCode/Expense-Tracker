@@ -1,15 +1,13 @@
 import jwt from "jsonwebtoken";
 import con from "../config/db.js";
+import AppError from "../utils/AppError.js";
 
 export const authMiddleware = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
 
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return res.status(401).json({
-        success: false,
-        message: "Not authorization or token missing.",
-      });
+      return next(new AppError("Not authorization or token missing.", 401));
     }
 
     const token = authHeader.split(" ")[1];
@@ -21,39 +19,24 @@ export const authMiddleware = async (req, res, next) => {
     );
 
     if (user.rows.length === 0) {
-      return res.status(401).json({
-        success: false,
-        message: "User does not exists.",
-      });
+      return next(new AppError("User does not exists.", 401));
     }
     req.user = user.rows[0];
 
     next();
   } catch (error) {
     if (error.name === "TokenExpiredError") {
-      return res.status(401).json({
-        success: false,
-        message: "Token has expired.",
-      });
+      return next(new AppError("Token has expired.", 401));
     }
 
     if (error.name === "JsonWebTokenError") {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid token.",
-      });
+      return next(new AppError("Invalid token.", 401));
     }
 
     if (error.name === "NotBeforeError") {
-      return res.status(401).json({
-        success: false,
-        message: "Token is not active yet.",
-      });
+      return next(new AppError("Token is not active yet.", 401));
     }
 
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    return next(error);
   }
 };

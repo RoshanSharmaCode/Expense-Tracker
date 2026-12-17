@@ -1,5 +1,5 @@
 export const errorHandlerMiddleware = (err, req, res, next) => {
-  const statusCode = err.status || 500;
+  const statusCode = err.statusCode || 500;
 
   if (statusCode < 500) {
     console.error(err);

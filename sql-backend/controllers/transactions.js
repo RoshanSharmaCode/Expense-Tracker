@@ -1,4 +1,5 @@
 import con from "../config/db.js";
+import AppError from "../utils/AppError.js";
 
 export const createTransactions = async (req, res, next) => {
   let client;
@@ -52,7 +53,6 @@ export const createTransactions = async (req, res, next) => {
     });
   } catch (error) {
     console.error(error);
-    error.status = 500;
 
     if (client && transactionStarted) {
       try {
