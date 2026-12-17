@@ -10,27 +10,42 @@ import {
 } from "../controllers/transactions.js";
 import { authMiddleware } from "../middleware/authMiddleware.js";
 import { validateRequestMiddleware } from "../middleware/validateRequest.js";
-import { transactionSchema } from "../validators/transaction.validator.js";
+import {
+  idSchema,
+  transactionSchema,
+} from "../validators/transaction.validator.js";
 
 const router = express.Router();
 
 router.post(
-  "/create/:id",
+  "/create",
   authMiddleware,
   validateRequestMiddleware(transactionSchema),
   createTransactions,
 );
 router.get("/", authMiddleware, getAllTransactions);
 
-router.get("/summary/:id", authMiddleware, getTransactionSummary);
-router.get(
-  "/monthly-summary/:id",
-  authMiddleware,
-  getMonthlyTransactionSummary,
-);
+router.get("/summary", authMiddleware, getTransactionSummary);
+router.get("/monthly-summary", authMiddleware, getMonthlyTransactionSummary);
 
-router.get("/:id", authMiddleware, getSingleTransaction);
-router.patch("/update/:id", authMiddleware, updateTransaction);
-router.delete("/delete/:id", authMiddleware, deleteTransaction);
+router.get(
+  "/:id",
+  authMiddleware,
+  validateRequestMiddleware(idSchema, "params"),
+  getSingleTransaction,
+);
+router.patch(
+  "/update/:id",
+  authMiddleware,
+  validateRequestMiddleware(idSchema, "params"),
+  validateRequestMiddleware(transactionSchema),
+  updateTransaction,
+);
+router.delete(
+  "/delete/:id",
+  authMiddleware,
+  validateRequestMiddleware(idSchema, "params"),
+  deleteTransaction,
+);
 
 export default router;

@@ -52,8 +52,6 @@ export const createTransactions = async (req, res, next) => {
       },
     });
   } catch (error) {
-    console.error(error);
-
     if (client && transactionStarted) {
       try {
         await client.query("ROLLBACK");
@@ -71,7 +69,7 @@ export const createTransactions = async (req, res, next) => {
   }
 };
 
-export const getAllTransactions = async (req, res) => {
+export const getAllTransactions = async (req, res, next) => {
   try {
     const user_id = req.user.id;
 
@@ -85,18 +83,14 @@ export const getAllTransactions = async (req, res) => {
       result: result.rows,
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
 
-export const getSingleTransaction = async (req, res) => {
+export const getSingleTransaction = async (req, res, next) => {
   try {
     const user_id = req.user.id;
-    const id = req.params.id;
+    const id = req.validatedParams.id;
 
     const result = await con.query(
       "SELECT t.id, t.user_id, t.category_id, c.name as category_name, t.title, t.amount, t.created_at FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.id = $1 AND t.user_id = $2",
@@ -104,10 +98,7 @@ export const getSingleTransaction = async (req, res) => {
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "No transaction found.",
-      });
+      return next(new AppError("No transaction found.", 404));
     }
 
     res.status(200).json({
@@ -115,44 +106,28 @@ export const getSingleTransaction = async (req, res) => {
       result: result.rows[0],
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
 
-export const updateTransaction = async (req, res) => {
+export const updateTransaction = async (req, res, next) => {
   try {
     const user_id = req.user.id;
-    const id = req.params.id;
-    const { category_id, title, amount } = req.body;
-
-    if (!category_id || !title || !amount) {
-      return res.status(400).json({
-        success: false,
-        message: "All fields are required.",
-      });
-    }
-
-    if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: "Amount must be a valid number greater than zero.",
-      });
-    }
+    const id = req.validatedParams.id;
 
     const result = await con.query(
       "UPDATE transactions SET category_id = $1, title = $2, amount = $3 WHERE id = $4 AND user_id = $5 RETURNING id, user_id, category_id, title, amount, created_at",
-      [category_id, title, amount, id, user_id],
+      [
+        req.validatedBody.category_id,
+        req.validatedBody.title,
+        req.validatedBody.amount,
+        id,
+        user_id,
+      ],
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Transaction not found.",
-      });
+      return next(new AppError("Transaction not found.", 404));
     }
 
     res.status(200).json({
@@ -160,18 +135,14 @@ export const updateTransaction = async (req, res) => {
       result: result.rows[0],
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
 
-export const deleteTransaction = async (req, res) => {
+export const deleteTransaction = async (req, res, next) => {
   try {
     const user_id = req.user.id;
-    const id = req.params.id;
+    const id = req.validatedParams.id;
 
     const result = await con.query(
       "DELETE FROM transactions WHERE id = $1 AND user_id = $2 RETURNING id, user_id, category_id, title, amount, created_at",
@@ -179,10 +150,7 @@ export const deleteTransaction = async (req, res) => {
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Transaction not found.",
-      });
+      return next(new AppError("Transaction not found.", 404));
     }
 
     res.status(200).json({
@@ -190,15 +158,11 @@ export const deleteTransaction = async (req, res) => {
       result: result.rows[0],
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
 
-export const getTransactionSummary = async (req, res) => {
+export const getTransactionSummary = async (req, res, next) => {
   try {
     const user_id = req.user.id;
 
@@ -223,12 +187,9 @@ export const getTransactionSummary = async (req, res) => {
       [user_id],
     );
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "User not found.",
-      });
-    }
+    // if (result.rows.length === 0) {
+    //   return next(new AppError("User not found.", 404));
+    // }
 
     const total_income = Number(result.rows[0].total_income);
     const total_expense = Number(result.rows[0].total_expense);
@@ -243,15 +204,11 @@ export const getTransactionSummary = async (req, res) => {
       },
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };
 
-export const getMonthlyTransactionSummary = async (req, res) => {
+export const getMonthlyTransactionSummary = async (req, res, next) => {
   try {
     const user_id = req.user.id;
 
@@ -272,7 +229,8 @@ export const getMonthlyTransactionSummary = async (req, res) => {
         ), 0) as total_expense
         from transactions t join categories c on c.id = t.category_id
         where t.user_id = $1
-        group by DATE_TRUNC('month', t.created_at);
+        group by DATE_TRUNC('month', t.created_at)
+        order by month DESC;
       `,
       [user_id],
     );
@@ -293,10 +251,6 @@ export const getMonthlyTransactionSummary = async (req, res) => {
       monthlySummary: summary,
     });
   } catch (error) {
-    console.log(error);
-    res.status(500).json({
-      success: false,
-      message: "Internal server error.",
-    });
+    next(error);
   }
 };

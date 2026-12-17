@@ -5,3 +5,7 @@ export const transactionSchema = z.object({
   category_id: z.number().int().positive(),
   amount: z.number().positive().finite(),
 });
+
+export const idSchema = z.object({
+  id: z.coerce.number().int().positive(),
+});
