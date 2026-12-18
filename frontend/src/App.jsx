@@ -17,17 +17,13 @@ import Profile from "./pages/Profile";
 
 const API_URL = import.meta.env.VITE_API_URL;
 
-const getTransactionsFromStroage = () => {
-  const saved = localStorage.getItem("transaction");
+const getTransactionsFromStorage = () => {
+  const saved = localStorage.getItem("transactions");
   return saved ? JSON.parse(saved) : [];
 };
 
-const ProtectedRoute = ({ user, children }) => {
-  const localToken = localStorage.getItem("token");
-  const sessionToken = sessionStorage.getItem("token");
-  const hasToken = localToken || sessionToken;
-
-  if (!user || !hasToken) {
+const ProtectedRoute = ({ user, token, children }) => {
+  if (!user || !token) {
     return <Navigate to="/login" replace />;
   }
 
@@ -36,6 +32,7 @@ const ProtectedRoute = ({ user, children }) => {
 
 const ScrollToTop = () => {
   const location = useLocation();
+
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [location.pathname]);
@@ -48,25 +45,24 @@ const App = () => {
   const [token, setToken] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+
   const navigate = useNavigate();
 
   const persistAuth = (userObj, tokenStr, remember = false) => {
     try {
-      if (remember) {
-        if (userObj) localStorage.setItem("user", JSON.stringify(userObj));
-        if (tokenStr) localStorage.setItem("token", tokenStr);
-        sessionStorage.removeItem("user");
-        sessionStorage.removeItem("token");
-      } else {
-        if (userObj) sessionStorage.setItem("user", JSON.stringify(userObj));
-        if (tokenStr) sessionStorage.setItem("token", tokenStr);
-        localStorage.removeItem("user");
-        localStorage.removeItem("token");
-      }
-      setUser(userObj || null);
-      setToken(tokenStr || null);
-    } catch (err) {
-      console.error("persistAuth error:", err);
+      const storage = remember ? localStorage : sessionStorage;
+      const otherStorage = remember ? sessionStorage : localStorage;
+
+      otherStorage.removeItem("user");
+      otherStorage.removeItem("token");
+
+      storage.setItem("user", JSON.stringify(userObj));
+      storage.setItem("token", tokenStr);
+
+      setUser(userObj);
+      setToken(tokenStr);
+    } catch (error) {
+      console.error("persistAuth error:", error);
     }
   };
 
@@ -79,6 +75,7 @@ const App = () => {
     } catch (error) {
       console.error("Error clearing auth data:", error);
     }
+
     setUser(null);
     setToken(null);
   };
@@ -102,64 +99,47 @@ const App = () => {
   };
 
   useEffect(() => {
-    (async () => {
+    const bootstrapAuth = async () => {
       try {
-        const localUserRaw = localStorage.getItem("user");
-        const sessionUserRaw = sessionStorage.getItem("user");
         const localToken = localStorage.getItem("token");
         const sessionToken = sessionStorage.getItem("token");
 
-        const storedUser = localUserRaw
-          ? JSON.parse(localUserRaw)
-          : sessionUserRaw
-            ? JSON.parse(sessionUserRaw)
-            : null;
+        const storedToken = localToken || sessionToken;
 
-        const storedToken = localToken || sessionToken || null;
-        const tokenFromLocal = !!localToken;
-
-        if (storedToken) {
-          setUser(storedUser);
-          setToken(storedToken);
-          setIsLoading(false);
+        if (!storedToken) {
+          clearAuth();
           return;
         }
 
-        if (storedToken) {
-          try {
-            const res = await axios.get(`${API_URL}/api/user/me`, {
-              headers: { Authorization: `Bearer ${storedToken}` },
-            });
+        const res = await axios.get(`${API_URL}/api/v1/users/me`, {
+          headers: {
+            Authorization: `Bearer ${storedToken}`,
+          },
+        });
 
-            const profile = res.data;
-            persistAuth(profile, storedToken, tokenFromLocal);
-          } catch (error) {
-            console.warn(
-              "Could not fetch profile with the stored token:",
-              error,
-            );
-            clearAuth();
-          }
+        const profile = res.data.user;
+
+        if (!profile) {
+          throw new Error("Invalid profile response from server.");
         }
+
+        persistAuth(profile, storedToken, Boolean(localToken));
       } catch (error) {
-        console.error("error bootstrapping auth:", error);
+        console.warn("Could not restore authentication:", error);
+        clearAuth();
       } finally {
         setIsLoading(false);
-
-        try {
-          setTransactions(getTransactionsFromStroage());
-        } catch (error) {
-          console.error("Error loading transaction:", error);
-        }
       }
-    })();
+    };
+
+    bootstrapAuth();
   }, []);
 
   useEffect(() => {
     try {
       localStorage.setItem("transactions", JSON.stringify(transactions));
     } catch (error) {
-      console.error("error saving transaction:", error);
+      console.error("Error saving transactions:", error);
     }
   }, [transactions]);
 
@@ -174,13 +154,20 @@ const App = () => {
   };
 
   const addTransaction = (newTransaction) =>
-    setTransactions((p) => [newTransaction, ...p]);
+    setTransactions((prev) => [newTransaction, ...prev]);
+
   const editTransaction = (id, updatedTransaction) =>
-    setTransactions((p) =>
-      p.map((t) => (t.id === id ? { ...updatedTransaction, id } : t)),
+    setTransactions((prev) =>
+      prev.map((transaction) =>
+        transaction.id === id ? { ...updatedTransaction, id } : transaction,
+      ),
     );
+
   const deleteTransaction = (id) =>
-    setTransactions((p) => p.filter((t) => t.id !== id));
+    setTransactions((prev) =>
+      prev.filter((transaction) => transaction.id !== id),
+    );
+
   const refreshTransactions = () =>
     setTransactions(getTransactionsFromStorage());
 
@@ -198,13 +185,15 @@ const App = () => {
   return (
     <>
       <ScrollToTop />
+
       <Routes>
         <Route path="/login" element={<Login onLogin={handleLogin} />} />
+
         <Route path="/signup" element={<Signup onSignup={handleSignup} />} />
 
         <Route
           element={
-            <ProtectedRoute user={user}>
+            <ProtectedRoute user={user} token={token}>
               <Layout
                 user={user}
                 onLogout={handleLogout}
@@ -218,35 +207,11 @@ const App = () => {
             </ProtectedRoute>
           }
         >
-          <Route
-            path="/"
-            element={<Dashboard />}
-            transactions={transactions}
-            addTransaction={addTransaction}
-            editTransaction={editTransaction}
-            deleteTransaction={deleteTransaction}
-            refreshTransactions={refreshTransactions}
-          />
+          <Route path="/" element={<Dashboard />} />
 
-          <Route
-            path="/income"
-            element={<Income />}
-            transactions={transactions}
-            addTransaction={addTransaction}
-            editTransaction={editTransaction}
-            deleteTransaction={deleteTransaction}
-            refreshTransactions={refreshTransactions}
-          />
+          <Route path="/income" element={<Income />} />
 
-          <Route
-            path="/expense"
-            element={<Expense />}
-            transactions={transactions}
-            addTransaction={addTransaction}
-            editTransaction={editTransaction}
-            deleteTransaction={deleteTransaction}
-            refreshTransactions={refreshTransactions}
-          />
+          <Route path="/expense" element={<Expense />} />
 
           <Route
             path="/profile"
@@ -262,7 +227,7 @@ const App = () => {
 
         <Route
           path="*"
-          element={<Navigate to={user ? "/" : "/login"} replace />}
+          element={<Navigate to={user && token ? "/" : "/login"} replace />}
         />
       </Routes>
     </>

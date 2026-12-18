@@ -11,21 +11,32 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
   const [rememberMe, setRememberMe] = useState(false);
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+
   const navigate = useNavigate();
 
   const fetchProfile = async (token) => {
     if (!token) return null;
-    const res = await axios.get(`${API_URL}/api/user/me`, {
-      headers: { Authorization: `Bearer ${token}` },
+
+    const res = await axios.get(`${API_URL}/api/v1/users/me`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
     });
-    return res.data;
+
+    return res.data.user;
   };
 
   const persistAuth = (profile, token) => {
     const storage = rememberMe ? localStorage : sessionStorage;
+
     try {
-      if (token) storage.setItem("token", token);
-      if (profile) storage.setItem("user", JSON.stringify(profile));
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      sessionStorage.removeItem("token");
+      sessionStorage.removeItem("user");
+
+      storage.setItem("token", token);
+      storage.setItem("user", JSON.stringify(profile));
     } catch (error) {
       console.error("Storage Error:", error);
     }
@@ -33,49 +44,31 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
     setIsLoading(true);
     setError("");
 
     try {
       const res = await axios.post(
-        `${API_URL}/api/user/login`,
+        `${API_URL}/api/v1/users/login`,
         { email, password },
-        { headers: { "Content-Type": "application/json" } },
+        {
+          headers: {
+            "Content-Type": "application/json",
+          },
+        },
       );
 
-      const data = res.data || {};
-      const token = data.token || null;
+      const { token, result: profile } = res.data;
 
-      let profile = data.user ?? null;
-      if (!profile) {
-        const copy = { ...data };
-        delete copy.data;
-        delete copy.user;
-
-        if (Object.keys(copy).length) {
-          profile = copy;
-        }
+      if (!token || !profile) {
+        throw new Error("Invalid login response from server.");
       }
 
-      if (!profile && token) {
-        try {
-          profile = await fetchProfile(token);
-        } catch (error) {
-          console.warn("Could not fetch profile after login token:", error);
-          profile = { email };
-        }
-      }
-
-      if (!profile) profile = { email };
       persistAuth(profile, token);
 
       if (typeof onLogin === "function") {
-        try {
-          onLogin(profile, rememberMe, token);
-        } catch (error) {
-          console.warn("onLogin threw:", error);
-          navigate("/");
-        }
+        onLogin(profile, rememberMe, token);
       } else {
         navigate("/");
       }
@@ -83,11 +76,10 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
       setPassword("");
     } catch (err) {
       console.error("Login error:", err?.response || err);
+
       const serverMsg =
-        err.response?.data?.message ||
-        (err.response?.data ? JSON.stringify(err.response.data) : null) ||
-        err.message ||
-        "Login failed";
+        err.response?.data?.message || err.message || "Login failed";
+
       setError(serverMsg);
     } finally {
       setIsLoading(false);
@@ -101,7 +93,9 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
           <div className={loginStyles.avatar}>
             <User className="w-10 h-10 text-white" />
           </div>
+
           <h1 className={loginStyles.headerTitle}>Welcome Back</h1>
+
           <p className={loginStyles.headerSubtitle}>
             Sign in to your ExpenseTracker account
           </p>
@@ -119,11 +113,12 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
                 >
                   <path
                     fillRule="evenodd"
-                    d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
+                    d="M18 10a8 8 0 11-16 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
                     clipRule="evenodd"
                   />
                 </svg>
               </div>
+
               <span className={loginStyles.errorText}>{error}</span>
             </div>
           )}
@@ -133,10 +128,12 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
               <label htmlFor="email" className={loginStyles.label}>
                 Email Address
               </label>
+
               <div className={loginStyles.inputContainer}>
                 <div className={loginStyles.inputIcon}>
                   <Mail className="w-5 h-5" />
                 </div>
+
                 <input
                   type="email"
                   id="email"
@@ -153,10 +150,12 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
               <label htmlFor="password" className={loginStyles.label}>
                 Password
               </label>
+
               <div className={loginStyles.inputContainer}>
                 <div className={loginStyles.inputIcon}>
                   <Lock className="w-5 h-5" />
                 </div>
+
                 <input
                   type={showPassword ? "text" : "password"}
                   id="password"
@@ -166,9 +165,10 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
                   placeholder="*******"
                   required
                 />
+
                 <button
                   type="button"
-                  onClick={() => showPassword(!showPassword)}
+                  onClick={() => setShowPassword((prev) => !prev)}
                   className={loginStyles.passwordToggle}
                 >
                   {showPassword ? (
@@ -187,8 +187,8 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
                 className={loginStyles.checkbox}
-                required
               />
+
               <label htmlFor="remember" className={loginStyles.checkboxLabel}>
                 Remember Me
               </label>
@@ -197,7 +197,9 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
             <button
               type="submit"
               disabled={isLoading}
-              className={`${loginStyles.button} ${isLoading ? loginStyles.buttonDisabled : ""}`}
+              className={`${loginStyles.button} ${
+                isLoading ? loginStyles.buttonDisabled : ""
+              }`}
             >
               {isLoading ? (
                 <>
@@ -215,10 +217,11 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
                       stroke="currentColor"
                       strokeWidth="4"
                     />
+
                     <path
                       className="opacity-75"
                       fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l2.647-2.647z"
                     />
                   </svg>
                   Signing in...
@@ -231,7 +234,7 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
 
           <div className={loginStyles.signUpContainer}>
             <p className={loginStyles.signUpText}>
-              Don't have a account{" "}
+              Don't have an account?{" "}
               <Link to="/signup" className={loginStyles.signUpLink}>
                 Create One
               </Link>
