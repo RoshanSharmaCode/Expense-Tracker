@@ -74,7 +74,19 @@ export const getAllTransactions = async (req, res, next) => {
     const user_id = req.user.id;
 
     const result = await con.query(
-      "SELECT t.id, t.user_id, t.category_id, c.name as category_name, title, amount, created_at FROM transactions t JOIN categories c ON t.category_id = c.id WHERE t.user_id = $1",
+      `SELECT
+        t.id,
+        t.user_id,
+        t.category_id,
+        c.name AS category_name,
+        c.type AS category_type,
+        t.title,
+        t.amount,
+        t.created_at
+      FROM transactions t
+      JOIN categories c ON t.category_id = c.id
+      WHERE t.user_id = $1
+      ORDER BY t.created_at DESC`,
       [user_id],
     );
 

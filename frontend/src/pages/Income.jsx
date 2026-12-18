@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useOutletContext } from "react-router-dom";
 import {
   Plus,
@@ -21,7 +21,6 @@ import {
   Cell,
   ReferenceLine,
 } from "recharts";
-import axios from "axios";
 import { exportToExcel } from "../utils/exportUtils";
 import AddTransactionModal from "../components/Add";
 import TransactionItem from "../components/TransactionItem";
@@ -30,27 +29,6 @@ import FinancialCard from "../components/FinancialCard";
 import { getTimeFrameRange, generateChartPoints } from "../components/Helper";
 import { INCOME_COLORS, CATEGORY_ICONS_Inc } from "../assets/color";
 import { incomeStyles as styles } from "../assets/dummyStyles";
-
-const API_BASE = "http://localhost:4000/api";
-
-function toIsoWithClientTime(dateValue) {
-  if (!dateValue) {
-    return new Date().toISOString();
-  }
-
-  if (typeof dateValue === "string" && dateValue.length === 10) {
-    const now = new Date();
-    const hhmmss = now.toTimeString().slice(0, 8);
-    const combined = new Date(`${dateValue}T${hhmmss}`);
-    return combined.toISOString();
-  }
-
-  try {
-    return new Date(dateValue).toISOString();
-  } catch (err) {
-    return new Date().toISOString();
-  }
-}
 
 const IncomeChart = ({ chartData, timeFrame, timeFrameRange }) => (
   <div className={styles.chartContainer}>
@@ -82,17 +60,20 @@ const IncomeChart = ({ chartData, timeFrame, timeFrameRange }) => (
               <stop offset="100%" stopColor="#059669" />
             </linearGradient>
           </defs>
+
           <CartesianGrid
             strokeDasharray="3 3"
             stroke="#f3f4f6"
             vertical={false}
           />
+
           <XAxis
             dataKey="label"
             axisLine={false}
             tickLine={false}
             tick={{ fill: "#6b7280", fontSize: 12 }}
           />
+
           <YAxis
             axisLine={false}
             tickLine={false}
@@ -100,6 +81,7 @@ const IncomeChart = ({ chartData, timeFrame, timeFrameRange }) => (
             width={50}
             tickFormatter={(value) => `$${value.toLocaleString()}`}
           />
+
           <Tooltip
             formatter={(value) => [
               `$${Math.round(value).toLocaleString()}`,
@@ -107,6 +89,7 @@ const IncomeChart = ({ chartData, timeFrame, timeFrameRange }) => (
             ]}
             contentStyle={styles.tooltipContent}
           />
+
           <Bar
             dataKey="income"
             name="Income"
@@ -139,7 +122,7 @@ const IncomeChart = ({ chartData, timeFrame, timeFrameRange }) => (
   </div>
 );
 
-const FilterSection = ({ filter, setFilter, handleExport }) => (
+const FilterSection = ({ filter, setFilter, handleExport, categories }) => (
   <div className={styles.filterContainer}>
     <div className="relative w-full sm:w-auto">
       <select
@@ -150,12 +133,14 @@ const FilterSection = ({ filter, setFilter, handleExport }) => (
         <option value="all">All Transactions</option>
         <option value="month">This Month</option>
         <option value="year">This Year</option>
-        <option value="Salary">Salary</option>
-        <option value="Freelance">Freelance</option>
-        <option value="Investment">Investment</option>
-        <option value="Bonus">Bonus</option>
-        <option value="Other">Other</option>
+
+        {categories.map((category) => (
+          <option key={category.id} value={category.name}>
+            {category.name}
+          </option>
+        ))}
       </select>
+
       <Filter className={styles.filterIcon} />
     </div>
 
@@ -168,9 +153,12 @@ const FilterSection = ({ filter, setFilter, handleExport }) => (
 const Income = () => {
   const {
     transactions: outletTransactions = [],
+    categories = [],
     timeFrame = "monthly",
     setTimeFrame = () => {},
-    refreshTransactions,
+    addTransaction,
+    editTransaction,
+    deleteTransaction,
   } = useOutletContext();
 
   const [showModal, setShowModal] = useState(false);
@@ -178,36 +166,31 @@ const Income = () => {
   const [showAll, setShowAll] = useState(false);
   const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(false);
-  const [overview, setOverview] = useState({
-    totalIncome: 0,
-    averageIncome: 0,
-    numberOfTransactions: 0,
-    recentTransactions: [],
-    range: "monthly",
-  });
+
   const [newTransaction, setNewTransaction] = useState({
-    date: new Date().toISOString().split("T")[0],
     description: "",
     amount: "",
     type: "income",
-    category: "Salary",
+    category_id: "",
   });
+
   const [editForm, setEditForm] = useState({
     description: "",
     amount: "",
-    category: "Salary",
-    date: new Date().toISOString().split("T")[0],
+    category: "",
   });
 
-  const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem("token");
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  }, []);
+  // Only income categories should appear on this page.
+  const incomeCategories = useMemo(
+    () => categories.filter((category) => category.type === "income"),
+    [categories],
+  );
 
   const timeFrameRange = useMemo(
     () => getTimeFrameRange(timeFrame, null),
     [timeFrame],
   );
+
   const chartPoints = useMemo(
     () => generateChartPoints(timeFrame, timeFrameRange),
     [timeFrame, timeFrameRange],
@@ -227,16 +210,20 @@ const Income = () => {
 
   const incomeTransactions = useMemo(
     () =>
-      (outletTransactions || [])
-        .filter((t) => t.type === "income")
+      outletTransactions
+        .filter((transaction) => transaction.type === "income")
         .sort((a, b) => new Date(b.date) - new Date(a.date)),
     [outletTransactions],
   );
 
   const timeFrameTransactions = useMemo(
     () =>
-      incomeTransactions.filter((t) =>
-        isDateInRange(t.date, timeFrameRange.start, timeFrameRange.end),
+      incomeTransactions.filter((transaction) =>
+        isDateInRange(
+          transaction.date,
+          timeFrameRange.start,
+          timeFrameRange.end,
+        ),
       ),
     [incomeTransactions, timeFrameRange, isDateInRange],
   );
@@ -244,247 +231,212 @@ const Income = () => {
   const filteredTransactions = useMemo(() => {
     if (filter === "all") return timeFrameTransactions;
 
-    return timeFrameTransactions.filter((t) => {
+    return timeFrameTransactions.filter((transaction) => {
       if (filter === "month" || filter === "year") {
-        const transDate = new Date(t.date);
+        const transactionDate = new Date(transaction.date);
+
         if (filter === "month") {
           return (
-            transDate.getMonth() === timeFrameRange.start.getMonth() &&
-            transDate.getFullYear() === timeFrameRange.start.getFullYear()
+            transactionDate.getMonth() === timeFrameRange.start.getMonth() &&
+            transactionDate.getFullYear() === timeFrameRange.start.getFullYear()
           );
         }
-        if (filter === "year") {
-          return transDate.getFullYear() === timeFrameRange.start.getFullYear();
-        }
+
+        return (
+          transactionDate.getFullYear() === timeFrameRange.start.getFullYear()
+        );
       }
-      return t.category.toLowerCase() === filter.toLowerCase();
+
+      return transaction.category?.toLowerCase() === filter.toLowerCase();
     });
   }, [timeFrameTransactions, filter, timeFrameRange]);
 
   const chartData = useMemo(() => {
-    const data = chartPoints.map((point) => ({ ...point, income: 0 }));
+    const data = chartPoints.map((point) => ({
+      ...point,
+      income: 0,
+    }));
 
     filteredTransactions.forEach((transaction) => {
-      const transDate = new Date(transaction.date);
-      const point = data.find((d) =>
+      const transactionDate = new Date(transaction.date);
+
+      const point = data.find((item) =>
         timeFrame === "daily"
-          ? d.hour === transDate.getHours()
+          ? item.hour === transactionDate.getHours()
           : timeFrame === "yearly"
-            ? d.date.getMonth() === transDate.getMonth()
-            : d.date.getDate() === transDate.getDate() &&
-              d.date.getMonth() === transDate.getMonth(),
+            ? item.date.getMonth() === transactionDate.getMonth()
+            : item.date.getDate() === transactionDate.getDate() &&
+              item.date.getMonth() === transactionDate.getMonth(),
       );
-      point && (point.income += Math.round(Number(transaction.amount)));
+
+      if (point) {
+        point.income += Math.round(Number(transaction.amount));
+      }
     });
 
     return data;
   }, [filteredTransactions, chartPoints, timeFrame]);
 
-  const fetchOverview = useCallback(
-    async (range = timeFrame ?? "monthly") => {
-      try {
-        const res = await axios.get(`${API_BASE}/income/overview`, {
-          headers: getAuthHeaders(),
-          params: { range },
-        });
-
-        if (res.data?.success) {
-          const payload = res.data.data ?? {};
-          setOverview({
-            totalIncome: payload.totalIncome ?? 0,
-            averageIncome: payload.averageIncome ?? 0,
-            numberOfTransactions: payload.numberOfTransactions ?? 0,
-            recentTransactions: payload.recentTransactions ?? [],
-            range: payload.range ?? range,
-          });
-        }
-      } catch (err) {
-        console.error("Failed to fetch overview:", err);
-      }
-    },
-    [timeFrame, getAuthHeaders],
-  );
-
-  useEffect(() => {
-    fetchOverview(timeFrame ?? "monthly");
-  }, [fetchOverview, timeFrame]);
-
+  // Calculate these values from the transactions already fetched by Layout.
   const totalIncome = useMemo(
     () =>
-      overview.totalIncome ??
       filteredTransactions.reduce(
-        (sum, t) => sum + Math.round(Number(t.amount || 0)),
+        (sum, transaction) => sum + Number(transaction.amount || 0),
         0,
       ),
-    [overview.totalIncome, filteredTransactions],
+    [filteredTransactions],
   );
 
-  const averageIncome = useMemo(
-    () =>
-      overview.averageIncome
-        ? Math.round(overview.averageIncome)
-        : filteredTransactions.length
-          ? Math.round(
-              filteredTransactions.reduce(
-                (s, t) => s + Math.round(Number(t.amount || 0)),
-                0,
-              ) / filteredTransactions.length,
-            )
-          : 0,
-    [overview.averageIncome, filteredTransactions],
-  );
+  const transactionsCount = filteredTransactions.length;
 
-  const transactionsCount = useMemo(
-    () => overview.numberOfTransactions ?? filteredTransactions.length,
-    [overview.numberOfTransactions, filteredTransactions],
-  );
+  const averageIncome = transactionsCount ? totalIncome / transactionsCount : 0;
 
+  // Add a transaction through Layout's shared API function.
   const handleAddTransaction = useCallback(async () => {
-    if (!newTransaction.description || !newTransaction.amount) return;
+    if (
+      !newTransaction.description.trim() ||
+      !newTransaction.amount ||
+      !newTransaction.category_id
+    ) {
+      alert("Please fill in all fields.");
+      return;
+    }
+
+    const amount = Number(newTransaction.amount);
+    const categoryId = Number(newTransaction.category_id);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      alert("Please enter a valid amount.");
+      return;
+    }
 
     try {
       setLoading(true);
 
-      const payload = {
-        description: newTransaction.description.trim(),
-        amount: parseFloat(newTransaction.amount),
-        category: newTransaction.category,
-        date: toIsoWithClientTime(newTransaction.date),
-      };
-
-      await axios.post(`${API_BASE}/income/add`, payload, {
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      await addTransaction({
+        title: newTransaction.description.trim(),
+        category_id: categoryId,
+        amount,
       });
-      await refreshTransactions();
-      await fetchOverview(timeFrame ?? "monthly");
 
       setNewTransaction({
-        date: new Date().toISOString().split("T")[0],
         description: "",
         amount: "",
         type: "income",
-        category: "Salary",
+        category_id: "",
       });
+
       setShowModal(false);
     } catch (err) {
       console.error("Add income error:", err);
-      const serverMsg = err?.response?.data?.message;
-      alert(serverMsg || "Server error while adding income.");
+
+      alert(
+        err?.response?.data?.message || err?.message || "Failed to add income.",
+      );
     } finally {
       setLoading(false);
     }
-  }, [
-    newTransaction,
-    getAuthHeaders,
-    refreshTransactions,
-    fetchOverview,
-    timeFrame,
-  ]);
+  }, [newTransaction, addTransaction]);
 
+  // Resolve the selected category name to its database ID.
   const handleEditTransaction = useCallback(async () => {
-    if (!editingId || !editForm.description || !editForm.amount) return;
+    if (!editingId || !editForm.description.trim() || !editForm.amount) {
+      return;
+    }
+
+    const selectedCategory = incomeCategories.find(
+      (category) =>
+        String(category.id) === String(editForm.category) ||
+        category.name.toLowerCase() === String(editForm.category).toLowerCase(),
+    );
+
+    const categoryId = selectedCategory?.id || Number(editForm.category);
+
+    if (!categoryId || !Number.isFinite(Number(categoryId))) {
+      alert("Please select a valid income category.");
+      return;
+    }
+
+    const amount = Number(editForm.amount);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      alert("Please enter a valid amount.");
+      return;
+    }
 
     try {
       setLoading(true);
 
-      const payload = {
-        description: editForm.description.trim(),
-        amount: parseFloat(editForm.amount),
-        category: editForm.category,
-        date: toIsoWithClientTime(editForm.date),
-      };
-
-      await axios.put(`${API_BASE}/income/update/${editingId}`, payload, {
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      await editTransaction(editingId, {
+        title: editForm.description.trim(),
+        category_id: Number(categoryId),
+        amount,
       });
-
-      await refreshTransactions();
-      await fetchOverview(timeFrame ?? "monthly");
 
       setEditingId(null);
     } catch (err) {
       console.error("Update income error:", err);
-      const serverMsg = err?.response?.data?.message;
-      alert(serverMsg || "Server error while updating income.");
+
+      alert(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Failed to update income.",
+      );
     } finally {
       setLoading(false);
     }
-  }, [
-    editingId,
-    editForm,
-    getAuthHeaders,
-    refreshTransactions,
-    fetchOverview,
-    timeFrame,
-  ]);
+  }, [editingId, editForm, incomeCategories, editTransaction]);
 
   const handleDeleteTransaction = useCallback(
     async (id) => {
       if (!id) return;
-      if (!window.confirm("Are you sure you want to delete this income?"))
+
+      if (!window.confirm("Are you sure you want to delete this income?")) {
         return;
+      }
 
       try {
         setLoading(true);
-        await axios.delete(`${API_BASE}/income/delete/${id}`, {
-          headers: getAuthHeaders(),
-        });
-
-        await refreshTransactions();
-        await fetchOverview(timeFrame ?? "monthly");
+        await deleteTransaction(id);
       } catch (err) {
         console.error("Delete income error:", err);
-        const serverMsg = err?.response?.data?.message;
-        alert(serverMsg || "Server error while deleting income.");
+
+        alert(
+          err?.response?.data?.message ||
+            err?.message ||
+            "Failed to delete income.",
+        );
       } finally {
         setLoading(false);
       }
     },
-    [getAuthHeaders, refreshTransactions, fetchOverview, timeFrame],
+    [deleteTransaction],
   );
 
-  const handleExport = useCallback(async () => {
+  const handleExport = useCallback(() => {
     try {
-      const res = await axios.get(`${API_BASE}/income/downloadexcel`, {
-        headers: getAuthHeaders(),
-        responseType: "blob",
-      });
+      const exportData = filteredTransactions.map((transaction) => ({
+        Date: new Date(transaction.date).toLocaleDateString(),
+        Description: transaction.description,
+        Category: transaction.category,
+        Amount: transaction.amount,
+        Type: "Income",
+      }));
 
-      const blob = new Blob([res.data], {
-        type: res.headers["content-type"] || "application/octet-stream",
-      });
-      const disposition = res.headers["content-disposition"];
-      let filename = "income_details.xlsx";
-      if (disposition) {
-        const match = disposition.match(/filename="?(.+)"?/);
-        if (match && match[1]) filename = match[1];
+      if (exportData.length === 0) {
+        alert("There are no income transactions to export.");
+        return;
       }
-      const link = document.createElement("a");
-      link.href = window.URL.createObjectURL(blob);
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+
+      exportToExcel(
+        exportData,
+        `income_${new Date().toISOString().slice(0, 10)}`,
+      );
     } catch (err) {
       console.error("Export error:", err);
-      try {
-        const exportData = filteredTransactions.map((t) => ({
-          Date: new Date(t.date).toLocaleDateString(),
-          Description: t.description,
-          Category: t.category,
-          Amount: t.amount,
-          Type: "Income",
-        }));
-        exportToExcel(
-          exportData,
-          `income_${new Date().toISOString().slice(0, 10)}`,
-        );
-      } catch (e) {
-        console.error("Fallback export failed:", e);
-        alert("Failed to export data.");
-      }
+      alert("Failed to export data.");
     }
-  }, [getAuthHeaders, filteredTransactions]);
+  }, [filteredTransactions]);
 
   return (
     <div className={styles.wrapper}>
@@ -496,6 +448,7 @@ const Income = () => {
               Track and manage your income sources
             </p>
           </div>
+
           <button
             onClick={() => setShowModal(true)}
             className={styles.addButton}
@@ -526,7 +479,7 @@ const Income = () => {
             </div>
           }
           label="Total Income"
-          value={`$${Number(totalIncome || 0).toLocaleString()}`}
+          value={`$${totalIncome.toLocaleString()}`}
           additionalContent={
             <div className="mt-2 text-xs text-gray-500 flex items-center">
               <Calendar className="w-3 h-3 mr-1" /> {timeFrameRange.label}
@@ -543,7 +496,9 @@ const Income = () => {
             </div>
           }
           label="Average Income"
-          value={`$${Number(averageIncome || 0).toLocaleString()}`}
+          value={`$${averageIncome.toLocaleString(undefined, {
+            maximumFractionDigits: 2,
+          })}`}
           additionalContent={
             <div className="mt-2 text-xs text-gray-500 flex items-center">
               <Calendar className="w-3 h-3 mr-1" /> {transactionsCount}{" "}
@@ -592,6 +547,7 @@ const Income = () => {
             filter={filter}
             setFilter={setFilter}
             handleExport={handleExport}
+            categories={incomeCategories}
           />
         </div>
 
@@ -629,14 +585,17 @@ const Income = () => {
               <div className={styles.emptyStateIcon}>
                 <DollarSign className="w-6 h-6 md:w-8 md:h-8 text-green-400" />
               </div>
+
               <p className={styles.emptyStateText}>
                 No income transactions found
               </p>
+
               <p className={styles.emptyStateSubtext}>
                 {filter === "all"
                   ? "You haven't recorded any income yet"
                   : `No ${filter} transactions found`}
               </p>
+
               <button
                 onClick={() => setShowModal(true)}
                 className={styles.emptyStateButton}
@@ -658,7 +617,7 @@ const Income = () => {
         type="income"
         title="Add New Income"
         buttonText="Add Income"
-        categories={["Salary", "Freelance", "Investment", "Bonus", "Other"]}
+        categories={incomeCategories}
         color="teal"
       />
     </div>

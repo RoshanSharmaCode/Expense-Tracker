@@ -1,7 +1,15 @@
 import React, { useState } from "react";
 import { transactionItemStyles } from "../assets/dummyStyles";
 import { colorClasses } from "../assets/color";
-import { Divide, DollarSign, Edit, Save, Target, Trash2, X } from "lucide-react";
+import {
+  Divide,
+  DollarSign,
+  Edit,
+  Save,
+  Target,
+  Trash2,
+  X,
+} from "lucide-react";
 
 const TransactionItem = ({
   transaction,
@@ -96,10 +104,12 @@ const TransactionItem = ({
             </p>
           )}
 
-          <p className={transactionItemStyles.details}>
-            {new Date(transaction.date).toLocaleDateString()}{" "}
-            {transaction.category}
-          </p>
+          {!isEditing && (
+            <p className={transactionItemStyles.details}>
+              {new Date(transaction.date).toLocaleDateString()}{" "}
+              {transaction.category}
+            </p>
+          )}
         </div>
       </div>
 

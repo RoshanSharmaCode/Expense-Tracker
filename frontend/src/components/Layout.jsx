@@ -7,7 +7,6 @@ import {
   ArrowUp,
   Car,
   ChevronDown,
-  ChevronDownCircleIcon,
   ChevronUp,
   Clock,
   CreditCard,
@@ -26,7 +25,8 @@ import {
 import axios from "axios";
 import { Outlet } from "react-router-dom";
 
-const API_BASE = import.meta.env.VITE_API_URL;
+const API_BASE = `${import.meta.env.VITE_API_URL?.replace(/\/$/, "")}/api/v1`;
+
 const CATEGORY_ICONS = {
   Food: <Utensils className="w-4 h-4" />,
   Housing: <Home className="w-4 h-4" />,
@@ -47,66 +47,61 @@ const filterTransactions = (transactions, frame) => {
   switch (frame) {
     case "daily":
       return transactions.filter((t) => new Date(t.date) >= today);
+
     case "weekly": {
       const startOfWeek = new Date(today);
       startOfWeek.setDate(startOfWeek.getDate() - startOfWeek.getDay());
+
       return transactions.filter((t) => new Date(t.date) >= startOfWeek);
     }
+
     case "monthly":
       return transactions.filter(
-        (t) => new Date(t.date).getMonth() === now.getMonth(),
+        (t) =>
+          new Date(t.date).getMonth() === now.getMonth() &&
+          new Date(t.date).getFullYear() === now.getFullYear(),
       );
+
     default:
       return transactions;
   }
 };
 
-const safeArrayFromResponse = (res) => {
-  const body = res?.data;
-  if (!body) return [];
-  if (Array.isArray(body)) return body;
-  if (Array.isArray(body.data)) return body.data;
-  if (Array.isArray(body.incomes)) return body.incomes;
-  if (Array.isArray(body.expenses)) return body.expenses;
-  return [];
-};
-
 const Layout = ({ user, onLogout, onUpdateProfile }) => {
   const [transactions, setTransactions] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [timeFrame, setTimeFrame] = useState("monthly");
   const [loading, setLoading] = useState(false);
   const [showAllTransactions, setShowAllTransactions] = useState(false);
   const [lastUpdated, setLastUpdated] = useState(new Date());
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
+  // Get the token from whichever storage the user selected during login.
+  const getAuthHeaders = () => {
+    const token =
+      localStorage.getItem("token") || sessionStorage.getItem("token");
+
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  };
+
+  // Fetch all transactions belonging to the logged-in user.
   const fetchTransactions = async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem("token");
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
-      const [incomeRes, expenseRes] = await Promise.all([
-        axios.get(`${API_BASE}/api/income/get`, { headers }),
-        axios.get(`${API_BASE}/api/expense/get`, { headers }),
-      ]);
+      const res = await axios.get(`${API_BASE}/transactions`, {
+        headers: getAuthHeaders(),
+      });
 
-      const incomes = safeArrayFromResponse(incomeRes).map((i) => ({
-        ...i,
-        type: "income",
-      }));
-      const expenses = safeArrayFromResponse(expenseRes).map((e) => ({
-        ...e,
-        type: "expense",
-      }));
-
-      const allTransactions = [...incomes, ...expenses]
+      const allTransactions = (res.data.result || [])
         .map((t) => ({
-          id: t._id || t.id || t.id_str || Math.random().toString(36).slice(2),
-          description: t.description || t.title || t.note || "",
-          amount: t.amount != null ? Number(t.amount) : Number(t.value) || 0,
-          date: t.date || t.createdAt || new Date().toISOString(),
-          category: t.category || t.type || "Other",
-          type: t.type,
+          id: t.id,
+          category_id: t.category_id,
+          description: t.title,
+          amount: Number(t.amount),
+          date: t.created_at,
+          category: t.category_name,
+          type: t.category_type,
           raw: t,
         }))
         .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -115,71 +110,114 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
       setLastUpdated(new Date());
     } catch (err) {
       console.error(
-        "Failed to fetch transactions",
-        err?.response || err.message || err,
+        "Failed to fetch transactions:",
+        err.response?.data || err.message,
       );
     } finally {
       setLoading(false);
     }
   };
 
+  // Fetch the global categories from PostgreSQL.
+  const fetchCategories = async () => {
+    try {
+      const res = await axios.get(`${API_BASE}/category`, {
+        headers: getAuthHeaders(),
+      });
+
+      setCategories(res.data.categories || []);
+    } catch (err) {
+      console.error(
+        "Failed to fetch categories:",
+        err.response?.data || err.message,
+      );
+    }
+  };
+
+  // Convert the frontend transaction into the backend's expected payload.
+  const prepareTransactionPayload = (transaction) => {
+    const categoryId =
+      transaction.category_id ??
+      transaction.categoryId ??
+      categories.find((category) => category.name === transaction.category)?.id;
+
+    return {
+      title: transaction.title ?? transaction.description,
+      category_id: Number(categoryId),
+      amount: Number(transaction.amount),
+    };
+  };
+
+  // Create a transaction.
   const addTransaction = async (transaction) => {
     try {
-      const token = localStorage.getItem("token");
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const endpoint =
-        transaction.type === "income" ? "income/add" : "expense/add";
-      await axios.post(`${API_BASE}/${endpoint}`, transaction, { headers });
+      const payload = prepareTransactionPayload(transaction);
+
+      if (!payload.category_id || !Number.isFinite(payload.amount)) {
+        throw new Error("Please select a valid category and amount.");
+      }
+
+      await axios.post(`${API_BASE}/transactions/create`, payload, {
+        headers: getAuthHeaders(),
+      });
+
       await fetchTransactions();
       return true;
     } catch (err) {
       console.error(
-        "Failed to add transaction",
-        err?.response || err.message || err,
+        "Failed to add transaction:",
+        err.response?.data || err.message,
       );
       throw err;
     }
   };
 
+  // Update an existing transaction.
   const editTransaction = async (id, transaction) => {
     try {
-      const token = localStorage.getItem("token");
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const endpoint =
-        transaction.type === "income" ? "income/update" : "expense/update";
-      await axios.put(`${API_BASE}/${endpoint}/${id}`, transaction, {
-        headers,
+      const payload = prepareTransactionPayload(transaction);
+
+      if (!payload.category_id || !Number.isFinite(payload.amount)) {
+        throw new Error("Please select a valid category and amount.");
+      }
+
+      await axios.patch(`${API_BASE}/transactions/update/${id}`, payload, {
+        headers: getAuthHeaders(),
       });
+
       await fetchTransactions();
       return true;
     } catch (err) {
       console.error(
-        "Failed to edit transaction",
-        err?.response || err.message || err,
+        "Failed to edit transaction:",
+        err.response?.data || err.message,
       );
       throw err;
     }
   };
 
-  const deleteTransaction = async (id, type) => {
+  // Delete an existing transaction.
+  const deleteTransaction = async (id) => {
     try {
-      const token = localStorage.getItem("token");
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const endpoint = type === "income" ? "income/delete" : "expense/delete";
-      await axios.delete(`${API_BASE}/${endpoint}/${id}`, { headers });
+      await axios.delete(`${API_BASE}/transactions/delete/${id}`, {
+        headers: getAuthHeaders(),
+      });
+
       await fetchTransactions();
       return true;
     } catch (err) {
       console.error(
-        "Failed to delete transaction",
-        err?.response || err.message || err,
+        "Failed to delete transaction:",
+        err.response?.data || err.message,
       );
       throw err;
     }
   };
 
+  // Initial data loading.
   useEffect(() => {
     fetchTransactions();
+    fetchCategories();
   }, []);
 
   const filteredTransactions = useMemo(
@@ -189,6 +227,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
 
   const stats = useMemo(() => {
     const now = new Date();
+
     const thirtyDaysAgo = new Date(now);
     thirtyDaysAgo.setDate(now.getDate() - 30);
 
@@ -266,6 +305,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
 
   const outletContext = {
     transactions: filteredTransactions,
+    categories,
     addTransaction,
     editTransaction,
     deleteTransaction,
@@ -273,6 +313,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
     timeFrame,
     setTimeFrame,
     lastUpdated,
+    loading,
   };
 
   const getSavingsRating = (rate) =>
@@ -304,6 +345,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
         onUpdateProfile={onUpdateProfile}
         onLogout={onLogout}
       />
+
       <Sidebar
         user={user}
         isCollapsed={sidebarCollapsed}
@@ -330,18 +372,20 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                   })}
                 </p>
               </div>
+
               <div className={styles.statCards.iconContainer("teal")}>
                 <DollarSign className={styles.statCards.icon("teal")} />
               </div>
             </div>
+
             <p className={styles.statCards.cardFooter}>
               <span className="text-teal-600 font-medium">
-                +${stats.last30DaysCount.toLocaleString()}
+                +{stats.last30DaysCount}
               </span>{" "}
               this month
             </p>
           </div>
-          {/* for income */}
+
           <div className={styles.statCards.card}>
             <div className={styles.statCards.cardHeader}>
               <div>
@@ -353,10 +397,12 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                   })}
                 </p>
               </div>
+
               <div className={styles.statCards.iconContainer("green")}>
                 <ArrowUp className={styles.statCards.icon("green")} />
               </div>
             </div>
+
             <p className={styles.statCards.cardFooter}>
               <span className="text-green-600 font-medium">+12.5%</span> from
               last month
@@ -374,10 +420,12 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                   })}
                 </p>
               </div>
+
               <div className={styles.statCards.iconContainer("orange")}>
                 <ArrowDown className={styles.statCards.icon("orange")} />
               </div>
             </div>
+
             <p className={styles.statCards.cardFooter}>
               <span
                 className={`${styles.colors.expenseChange(stats.expenseChange)} font-medium`}
@@ -397,10 +445,12 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                   {stats.savingsRate}%
                 </p>
               </div>
+
               <div className={styles.statCards.iconContainer("blue")}>
                 <PiggyBank className={styles.statCards.icon("blue")} />
               </div>
             </div>
+
             <p className={styles.statCards.cardFooter}>
               {getSavingsRating(stats.savingsRate)}
             </p>
@@ -419,6 +469,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                   </span>
                 </h3>
               </div>
+
               <Outlet context={outletContext} />
             </div>
           </div>
@@ -430,6 +481,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                   <Clock className="w-6 h-6 text-purple-500" />
                   Recent Transactions
                 </h3>
+
                 <button
                   onClick={fetchTransactions}
                   disabled={loading}
@@ -440,6 +492,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                   />
                 </button>
               </div>
+
               <div className={styles.transactions.dataStackingInfo}>
                 <Info className={styles.transactions.dataStackingIcon} />
                 <span>Transactions are stacked by date (newest first)</span>
@@ -449,6 +502,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                 {displayedTransactions.map((transaction) => {
                   const { id, type, category, description, date, amount } =
                     transaction;
+
                   return (
                     <div
                       key={id}
@@ -478,7 +532,10 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                       </div>
 
                       <span className={styles.colors.transaction.text(type)}>
-                        {type === "income" ? "+" : "-"}${Number(amount)}
+                        {type === "income" ? "+" : "-"}$
+                        {Number(amount).toLocaleString("en-US", {
+                          maximumFractionDigits: 2,
+                        })}
                       </span>
                     </div>
                   );
@@ -489,6 +546,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                     <div className={styles.transactions.emptyIconContainer}>
                       <Clock className={styles.transactions.emptyIcon} />
                     </div>
+
                     <p className={styles.transactions.emptyText}>
                       No recent transactions
                     </p>
@@ -538,12 +596,17 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                           />
                         )}
                       </div>
+
                       <span className={styles.categories.categoryName}>
                         {category}
                       </span>
                     </div>
+
                     <span className={styles.categories.categoryAmount}>
-                      ${amount}
+                      $
+                      {amount.toLocaleString("en-US", {
+                        maximumFractionDigits: 2,
+                      })}
                     </span>
                   </div>
                 ))}
@@ -555,6 +618,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                     <p className={styles.categories.summaryTitle}>
                       Total Income
                     </p>
+
                     <p className={styles.categories.summaryValue}>
                       ${stats.allTimeIncome.toLocaleString()}
                     </p>
@@ -564,6 +628,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
                     <p className={styles.categories.summaryTitle}>
                       Total Expense
                     </p>
+
                     <p className={styles.categories.summaryValue}>
                       ${stats.allTimeExpenses.toLocaleString()}
                     </p>

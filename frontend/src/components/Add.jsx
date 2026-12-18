@@ -11,37 +11,28 @@ const AddTransactionModal = ({
   type = "both",
   title = "Add New Transaction",
   buttonText = "Add Transaction",
-  categories = [
-    "Food",
-    "Housing",
-    "Transport",
-    "Shopping",
-    "Entertainment",
-    "Utilities",
-    "Healthcare",
-    "Salary",
-    "Freelance",
-    "Investments",
-    "Bonus",
-    "Other",
-  ],
+  categories = [],
   color = "teal",
+  loading = false,
 }) => {
   if (!showModal) return null;
 
-  // Get current date in YYYY-MM-DD format
-  const today = new Date();
-  const currentYear = today.getFullYear();
-  const currentDate = today.toISOString().split("T")[0];
-  const minDate = `${currentYear}-01-01`;
-
   const colorClass = modalStyles.colorClasses[color];
+
+  // For the combined modal, use the currently selected transaction type.
+  const selectedType = type === "both" ? newTransaction.type : type;
+
+  // Only show categories belonging to the selected type.
+  const filteredCategories = categories.filter(
+    (category) => category.type === selectedType,
+  );
 
   return (
     <div className={modalStyles.overlay}>
       <div className={modalStyles.modalContainer}>
         <div className={modalStyles.modalHeader}>
           <h3 className={modalStyles.modalTitle}>{title}</h3>
+
           <button
             onClick={() => setShowModal(false)}
             className={modalStyles.closeButton}
@@ -59,6 +50,7 @@ const AddTransactionModal = ({
           <div className={modalStyles.form}>
             <div>
               <label className={modalStyles.label}>Description</label>
+
               <input
                 type="text"
                 value={newTransaction.description}
@@ -70,7 +62,7 @@ const AddTransactionModal = ({
                 }}
                 className={modalStyles.input(colorClass.ring)}
                 placeholder={
-                  type === "both"
+                  selectedType === "income"
                     ? "Salary, Funds, etc."
                     : "Groceries, Rent, etc."
                 }
@@ -80,8 +72,11 @@ const AddTransactionModal = ({
 
             <div>
               <label className={modalStyles.label}>Amount</label>
+
               <input
                 type="number"
+                min="0.01"
+                step="any"
                 value={newTransaction.amount}
                 onChange={(e) => {
                   setNewTransaction((prev) => ({
@@ -110,6 +105,7 @@ const AddTransactionModal = ({
                       setNewTransaction((prev) => ({
                         ...prev,
                         type: "income",
+                        category_id: "",
                       }))
                     }
                   >
@@ -126,6 +122,7 @@ const AddTransactionModal = ({
                       setNewTransaction((prev) => ({
                         ...prev,
                         type: "expense",
+                        category_id: "",
                       }))
                     }
                   >
@@ -137,47 +134,42 @@ const AddTransactionModal = ({
 
             <div>
               <label className={modalStyles.label}>Category</label>
+
               <select
-                value={newTransaction.categories}
+                value={newTransaction.category_id ?? ""}
                 onChange={(e) => {
                   setNewTransaction((prev) => ({
                     ...prev,
-                    category: e.target.value,
+                    category_id: e.target.value,
                   }));
                 }}
                 className={modalStyles.input(colorClass.ring)}
+                required
               >
-                {categories.map((cat) => (
-                  <option value={cat} key={cat}>
-                    {cat}
+                <option value="" disabled>
+                  Select a category
+                </option>
+
+                {filteredCategories.map((category) => (
+                  <option value={category.id} key={category.id}>
+                    {category.name}
                   </option>
                 ))}
               </select>
-            </div>
 
-            <div>
-              <label className={modalStyles.label}>Date</label>
-              <input
-                type="date"
-                value={newTransaction.date}
-                onChange={(e) =>
-                  newTransaction((prev) => ({
-                    ...prev,
-                    date: e.target.value,
-                  }))
-                }
-                className={modalStyles.input(colorClass.ring)}
-                min={minDate}
-                max={currentDate}
-                required
-              />
+              {filteredCategories.length === 0 && (
+                <p className="text-sm text-red-500 mt-1">
+                  No categories available for this type.
+                </p>
+              )}
             </div>
 
             <button
               type="submit"
               className={modalStyles.submitButton(colorClass.button)}
+              disabled={loading || filteredCategories.length === 0}
             >
-              {buttonText}
+              {loading ? "Processing..." : buttonText}
             </button>
           </div>
         </form>
