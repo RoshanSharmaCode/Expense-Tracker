@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import { useOutletContext } from "react-router-dom";
 import {
   Plus,
@@ -7,7 +7,6 @@ import {
   Eye,
   Calendar,
   TrendingDown,
-  Filter,
   BarChart2,
 } from "lucide-react";
 import {
@@ -20,7 +19,6 @@ import {
   ResponsiveContainer,
   ReferenceLine,
 } from "recharts";
-import axios from "axios";
 import { exportToExcel } from "../utils/exportUtils";
 import FinancialCard from "../components/FinancialCard";
 import TimeFrameSelector from "../components/TimeFrame";
@@ -30,42 +28,15 @@ import { getTimeFrameRange, generateChartPoints } from "../components/Helper";
 import { CATEGORY_ICONS } from "../assets/color";
 import { expensePageStyles as styles } from "../assets/dummyStyles";
 
-const API_BASE = `${import.meta.env.VITE_API_URL}/api`;
-
-/**
- * Helper: convert date (or datetime) to ISO by attaching client current time
- * - If `dateValue` is "YYYY-MM-DD" (length 10) => attach current HH:MM:SS
- * - Otherwise attempt to parse and return ISO
- * - Fallback to now if parsing fails
- */
-function toIsoWithClientTime(dateValue) {
-  if (!dateValue) {
-    return new Date().toISOString();
-  }
-
-  // Plain date YYYY-MM-DD
-  if (typeof dateValue === "string" && dateValue.length === 10) {
-    const now = new Date();
-    const hhmmss = now.toTimeString().slice(0, 8); // "HH:MM:SS"
-    const combined = new Date(`${dateValue}T${hhmmss}`);
-    return combined.toISOString();
-  }
-
-  // Already a datetime or ISO-like string
-  try {
-    return new Date(dateValue).toISOString();
-  } catch (err) {
-    return new Date().toISOString();
-  }
-}
-
 const ExpensePage = () => {
-  // Get data from outlet context including refreshTransactions
   const {
-    transactions: outletTransactions = [],
+    allTransactions = [],
+    categories = [],
+    addTransaction,
+    editTransaction,
+    deleteTransaction,
     timeFrame = "monthly",
     setTimeFrame = () => {},
-    refreshTransactions,
   } = useOutletContext();
 
   const [showModal, setShowModal] = useState(false);
@@ -74,78 +45,43 @@ const ExpensePage = () => {
   const [filter, setFilter] = useState("all");
   const [selectedMonth, setSelectedMonth] = useState(null);
   const [loading, setLoading] = useState(false);
+
   const [editForm, setEditForm] = useState({
     description: "",
     amount: "",
-    category: "Food",
-    date: new Date().toISOString().split("T")[0],
+    category: "",
+    date: "",
+    type: "expense",
   });
+
   const [newTransaction, setNewTransaction] = useState({
-    date: new Date().toISOString().split("T")[0],
     description: "",
     amount: "",
     type: "expense",
-    category: "Food",
+    category_id: "",
   });
-  const [overview, setOverview] = useState({
-    totalExpense: 0,
-    averageExpense: 0,
-    numberOfTransactions: 0,
-    recentTransactions: [],
-    range: "monthly",
-  });
-
-  // Auth headers helper
-  const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem("token");
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  }, []);
-
-  // Fetch overview (GET /expense/overview?range=...)
-  const fetchOverview = useCallback(
-    async (range = timeFrame ?? "monthly") => {
-      try {
-        const res = await axios.get(`${API_BASE}/expense/overview`, {
-          headers: getAuthHeaders(),
-          params: { range },
-        });
-        const payload = res.data?.data ?? {};
-        setOverview({
-          totalExpense: payload.totalExpense ?? 0,
-          averageExpense: payload.averageExpense ?? 0,
-          numberOfTransactions: payload.numberOfTransactions ?? 0,
-          recentTransactions: payload.recentTransactions ?? [],
-          range: payload.range ?? range,
-        });
-      } catch (err) {
-        console.error("Failed to fetch expense overview:", err);
-      }
-    },
-    [timeFrame, getAuthHeaders],
-  );
-
-  // Initial load
-  useEffect(() => {
-    fetchOverview(timeFrame);
-  }, [fetchOverview, timeFrame]);
-
-  // Re-fetch overview when timeframe changes
-  useEffect(() => {
-    if (filter === "month" && !timeFrame) setTimeFrame("monthly");
-    fetchOverview(timeFrame);
-  }, [timeFrame, selectedMonth, filter, setTimeFrame, fetchOverview]);
 
   // Time frame range and chart points
   const timeFrameRange = useMemo(
     () => getTimeFrameRange(timeFrame, selectedMonth),
     [timeFrame, selectedMonth],
   );
+
   const chartPoints = useMemo(
     () => generateChartPoints(timeFrame, timeFrameRange),
     [timeFrame, timeFrameRange],
   );
 
-  // Function to check if a date is within a range
+  // Filter expense transactions from all transactions
+  const expenseTransactions = useMemo(
+    () =>
+      allTransactions
+        .filter((transaction) => transaction.type === "expense")
+        .sort((a, b) => new Date(b.date) - new Date(a.date)),
+    [allTransactions],
+  );
+
+  // Check whether a transaction falls within a date range
   const isDateInRange = useCallback((date, start, end) => {
     const transactionDate = new Date(date);
     const startDate = new Date(start);
@@ -158,63 +94,46 @@ const ExpensePage = () => {
     return transactionDate >= startDate && transactionDate <= endDate;
   }, []);
 
-  // Filter expense transactions from outlet transactions
-  const expenseTransactions = useMemo(
-    () =>
-      (outletTransactions || [])
-        .filter((t) => t.type === "expense")
-        .sort((a, b) => new Date(b.date) - new Date(a.date)),
-    [outletTransactions],
-  );
-
-  // Filter transactions by time frame
+  // Filter transactions by selected time frame
   const timeFrameTransactions = useMemo(
     () =>
-      expenseTransactions.filter((t) =>
-        isDateInRange(t.date, timeFrameRange.start, timeFrameRange.end),
+      expenseTransactions.filter((transaction) =>
+        isDateInRange(
+          transaction.date,
+          timeFrameRange.start,
+          timeFrameRange.end,
+        ),
       ),
     [expenseTransactions, timeFrameRange, isDateInRange],
   );
 
-  // Filter logic — month/year use current calendar by default
+  // Apply category, month, or year filters
   const filteredTransactions = useMemo(() => {
     if (filter === "all") return timeFrameTransactions;
 
     const now = new Date();
-    const yearFromSelectedMonth = selectedMonth
-      ? new Date(selectedMonth).getFullYear()
-      : null;
-    const monthFromSelectedMonth = selectedMonth
-      ? new Date(selectedMonth).getMonth()
-      : null;
-    const yearFromTimeFrame = timeFrameRange?.start
-      ? new Date(timeFrameRange.start).getFullYear()
-      : null;
-    const monthFromTimeFrame = timeFrameRange?.start
-      ? new Date(timeFrameRange.start).getMonth()
-      : null;
 
-    return timeFrameTransactions.filter((t) => {
-      const transDate = new Date(t.date);
+    const selectedDate = selectedMonth
+      ? new Date(selectedMonth)
+      : timeFrameRange?.start
+        ? new Date(timeFrameRange.start)
+        : now;
+
+    return timeFrameTransactions.filter((transaction) => {
+      const transactionDate = new Date(transaction.date);
 
       if (filter === "month") {
-        const compareYear =
-          yearFromSelectedMonth ?? yearFromTimeFrame ?? now.getFullYear();
-        const compareMonth =
-          monthFromSelectedMonth ?? monthFromTimeFrame ?? now.getMonth();
         return (
-          transDate.getFullYear() === compareYear &&
-          transDate.getMonth() === compareMonth
+          transactionDate.getFullYear() === selectedDate.getFullYear() &&
+          transactionDate.getMonth() === selectedDate.getMonth()
         );
       }
 
       if (filter === "year") {
-        const compareYear =
-          yearFromSelectedMonth ?? yearFromTimeFrame ?? now.getFullYear();
-        return transDate.getFullYear() === compareYear;
+        return transactionDate.getFullYear() === selectedDate.getFullYear();
       }
 
-      return t.category.toLowerCase() === filter.toLowerCase();
+      return transaction.category?.toLowerCase() === filter.toLowerCase();
     });
   }, [timeFrameTransactions, filter, selectedMonth, timeFrameRange]);
 
@@ -222,7 +141,7 @@ const ExpensePage = () => {
   const totalExpense = useMemo(
     () =>
       filteredTransactions.reduce(
-        (sum, t) => sum + Math.round(Number(t.amount || 0)),
+        (sum, transaction) => sum + Number(transaction.amount || 0),
         0,
       ),
     [filteredTransactions],
@@ -238,166 +157,153 @@ const ExpensePage = () => {
 
   // Prepare chart data
   const chartData = useMemo(() => {
-    const data = chartPoints.map((point) => ({ ...point, expense: 0 }));
+    const data = chartPoints.map((point) => ({
+      ...point,
+      expense: 0,
+    }));
 
     filteredTransactions.forEach((transaction) => {
-      const transDate = new Date(transaction.date);
-      const point = data.find((d) =>
+      const transactionDate = new Date(transaction.date);
+
+      const point = data.find((item) =>
         timeFrame === "daily"
-          ? d.hour === transDate.getHours()
+          ? item.hour === transactionDate.getHours()
           : timeFrame === "yearly"
-            ? d.date.getMonth() === transDate.getMonth()
-            : d.date.getDate() === transDate.getDate() &&
-              d.date.getMonth() === transDate.getMonth(),
+            ? item.date.getMonth() === transactionDate.getMonth()
+            : item.date.getDate() === transactionDate.getDate() &&
+              item.date.getMonth() === transactionDate.getMonth(),
       );
-      point && (point.expense += Math.round(Number(transaction.amount)));
+
+      if (point) {
+        point.expense += Number(transaction.amount || 0);
+      }
     });
 
     return data;
   }, [filteredTransactions, chartPoints, timeFrame]);
 
-  // API request handler
-  const handleApiRequest = async (method, url, data = null) => {
+  // Add expense
+  const handleAddTransaction = useCallback(async () => {
+    if (
+      !newTransaction.description.trim() ||
+      !newTransaction.amount ||
+      !newTransaction.category_id
+    ) {
+      return;
+    }
+
     try {
       setLoading(true);
-      const config = {
-        method,
-        url: `${API_BASE}${url}`,
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-      };
 
-      if (data) config.data = data;
-
-      const response = await axios(config);
-      await refreshTransactions();
-      await fetchOverview(timeFrame);
-
-      return response;
-    } catch (err) {
-      console.error(`${method} request error:`, err);
-      const serverMsg = err?.response?.data?.message;
-      alert(
-        serverMsg ||
-          `Server error while ${method === "post" ? "adding" : method === "put" ? "updating" : "deleting"} expense.`,
-      );
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Add expense -> POST /expense/add
-  const handleAddTransaction = async () => {
-    if (!newTransaction.description || !newTransaction.amount) return;
-
-    try {
-      // Convert date-only to ISO with client time before sending
-      const payload = {
-        description: newTransaction.description.trim(),
-        amount: parseFloat(newTransaction.amount),
-        category: newTransaction.category,
-        date: toIsoWithClientTime(newTransaction.date),
-      };
-
-      await handleApiRequest("post", "/expense/add", payload);
-
-      // If added date is outside the current visible range, switch view to that month
-      const addedDate = new Date(payload.date || newTransaction.date);
-      const addedDateInRange =
-        addedDate >= timeFrameRange.start && addedDate <= timeFrameRange.end;
-
-      if (!addedDateInRange) {
-        setTimeFrame("monthly");
-        setSelectedMonth(
-          new Date(addedDate.getFullYear(), addedDate.getMonth(), 1),
-        );
-      }
+      await addTransaction({
+        title: newTransaction.description.trim(),
+        amount: Number(newTransaction.amount),
+        category_id: Number(newTransaction.category_id),
+      });
 
       setNewTransaction({
-        date: new Date().toISOString().split("T")[0],
         description: "",
         amount: "",
         type: "expense",
-        category: "Food",
+        category_id: "",
       });
+
       setShowModal(false);
     } catch (err) {
-      // Error handled in handleApiRequest
-    }
-  };
+      console.error("Add expense error:", err);
 
-  // Edit expense -> PUT /expense/update/:id
-  const handleEditTransaction = async () => {
-    if (!editingId || !editForm.description || !editForm.amount) return;
+      alert(
+        err.response?.data?.message || err.message || "Failed to add expense.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [newTransaction, addTransaction]);
+
+  // Edit expense
+  const handleEditTransaction = useCallback(async () => {
+    if (!editingId || !editForm.description.trim() || !editForm.amount) {
+      return;
+    }
 
     try {
-      const payload = {
-        description: editForm.description.trim(),
-        amount: parseFloat(editForm.amount),
-        category: editForm.category,
-        date: toIsoWithClientTime(editForm.date),
-      };
+      setLoading(true);
 
-      await handleApiRequest("put", `/expense/update/${editingId}`, payload);
+      const existingTransaction = expenseTransactions.find(
+        (transaction) => transaction.id === editingId,
+      );
+
+      if (!existingTransaction) {
+        throw new Error("Transaction not found.");
+      }
+
+      await editTransaction(editingId, {
+        title: editForm.description.trim(),
+        amount: Number(editForm.amount),
+        category_id: existingTransaction.category_id,
+      });
+
       setEditingId(null);
     } catch (err) {
-      // Error handled in handleApiRequest
+      console.error("Update expense error:", err);
+
+      alert(
+        err.response?.data?.message ||
+          err.message ||
+          "Failed to update expense.",
+      );
+    } finally {
+      setLoading(false);
     }
-  };
+  }, [editingId, editForm, expenseTransactions, editTransaction]);
 
-  // Delete expense -> DELETE /expense/delete/:id
-  const handleDeleteTransaction = async (id) => {
-    if (!id || !window.confirm("Are you sure you want to delete this expense?"))
-      return;
-    await handleApiRequest("delete", `/expense/delete/${id}`);
-  };
+  // Delete expense
+  const handleDeleteTransaction = useCallback(
+    async (id) => {
+      if (!id) return;
 
-  // Export -> GET /expense/downloadexcel (server) with client fallback
-  const handleExport = async () => {
-    try {
-      const res = await axios.get(`${API_BASE}/expense/downloadexcel`, {
-        headers: getAuthHeaders(),
-        responseType: "blob",
-      });
-
-      const blob = new Blob([res.data], {
-        type: res.headers["content-type"] || "application/octet-stream",
-      });
-      const disposition = res.headers["content-disposition"];
-      let filename = "expense_details.xlsx";
-
-      if (disposition) {
-        const match = disposition.match(/filename="?(.+)"?/);
-        if (match && match[1]) filename = match[1];
+      if (!window.confirm("Are you sure you want to delete this expense?")) {
+        return;
       }
 
-      const link = document.createElement("a");
-      link.href = window.URL.createObjectURL(blob);
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+      try {
+        setLoading(true);
+        await deleteTransaction(id);
+      } catch (err) {
+        console.error("Delete expense error:", err);
+
+        alert(
+          err.response?.data?.message ||
+            err.message ||
+            "Failed to delete expense.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [deleteTransaction],
+  );
+
+  // Export filtered expenses
+  const handleExport = useCallback(() => {
+    try {
+      const exportData = filteredTransactions.map((transaction) => ({
+        Date: new Date(transaction.date).toLocaleDateString(),
+        Description: transaction.description,
+        Category: transaction.category,
+        Amount: transaction.amount,
+        Type: "Expense",
+      }));
+
+      exportToExcel(
+        exportData,
+        `expenses_${new Date().toISOString().slice(0, 10)}`,
+      );
     } catch (err) {
       console.error("Export error:", err);
-      // Fallback client export
-      try {
-        const exportData = filteredTransactions.map((t) => ({
-          Date: new Date(t.date).toLocaleDateString(),
-          Description: t.description,
-          Category: t.category,
-          Amount: t.amount,
-          Type: "Expense",
-        }));
-        exportToExcel(
-          exportData,
-          `expenses_${new Date().toISOString().slice(0, 10)}`,
-        );
-      } catch (e) {
-        console.error("Fallback export failed:", e);
-        alert("Failed to export data.");
-      }
+      alert("Failed to export data.");
     }
-  };
+  }, [filteredTransactions]);
 
   return (
     <div className={styles.container}>
@@ -409,6 +315,7 @@ const ExpensePage = () => {
               Track and manage your expenses
             </p>
           </div>
+
           <button
             onClick={() => setShowModal(true)}
             className={styles.addButton}
@@ -442,7 +349,8 @@ const ExpensePage = () => {
           value={`$${totalExpense.toLocaleString()}`}
           additionalContent={
             <div className="mt-2 text-xs text-gray-500 flex items-center">
-              <Calendar className="w-3 h-3 mr-1" /> {timeFrameRange.label}
+              <Calendar className="w-3 h-3 mr-1" />
+              {timeFrameRange.label}
             </div>
           }
           borderColor={styles.borderOrange}
@@ -458,7 +366,7 @@ const ExpensePage = () => {
           value={`$${averageExpense.toLocaleString()}`}
           additionalContent={
             <div className="mt-2 text-xs text-gray-500 flex items-center">
-              <Calendar className="w-3 h-3 mr-1" />{" "}
+              <Calendar className="w-3 h-3 mr-1" />
               {filteredTransactions.length} transactions
             </div>
           }
@@ -475,7 +383,7 @@ const ExpensePage = () => {
           value={filteredTransactions.length}
           additionalContent={
             <div className="mt-2 text-xs text-gray-500 flex items-center">
-              <Calendar className="w-3 h-3 mr-1" />{" "}
+              <Calendar className="w-3 h-3 mr-1" />
               {filter === "all" ? "All records" : "Filtered records"}
             </div>
           }
@@ -522,17 +430,20 @@ const ExpensePage = () => {
                   <stop offset="95%" stopColor="#ff9800" stopOpacity={0.1} />
                 </linearGradient>
               </defs>
+
               <CartesianGrid
                 strokeDasharray="3 3"
                 stroke="#f3f4f6"
                 vertical={false}
               />
+
               <XAxis
                 dataKey="label"
                 axisLine={false}
                 tickLine={false}
                 tick={{ fill: "#6b7280", fontSize: 12 }}
               />
+
               <YAxis
                 axisLine={false}
                 tickLine={false}
@@ -540,6 +451,7 @@ const ExpensePage = () => {
                 width={60}
                 tickFormatter={(value) => `$${value.toLocaleString()}`}
               />
+
               <Tooltip
                 formatter={(value) => [
                   `$${Math.round(value).toLocaleString()}`,
@@ -547,6 +459,7 @@ const ExpensePage = () => {
                 ]}
                 contentStyle={styles.tooltipContent}
               />
+
               <Area
                 type="monotone"
                 dataKey="expense"
@@ -555,6 +468,7 @@ const ExpensePage = () => {
                 strokeWidth={2}
                 activeDot={{ r: 6, fill: "#ff9800" }}
               />
+
               {chartData.map(
                 (point, index) =>
                   point.isCurrent && (
@@ -593,14 +507,14 @@ const ExpensePage = () => {
                 <option value="all">All Transactions</option>
                 <option value="month">This Month</option>
                 <option value="year">This Year</option>
-                <option value="Food">Food</option>
-                <option value="Housing">Housing</option>
-                <option value="Transport">Transport</option>
-                <option value="Shopping">Shopping</option>
-                <option value="Entertainment">Entertainment</option>
-                <option value="Utilities">Utilities</option>
-                <option value="Healthcare">Healthcare</option>
-                <option value="Other">Other</option>
+
+                {categories
+                  .filter((category) => category.type === "expense")
+                  .map((category) => (
+                    <option key={category.id} value={category.name}>
+                      {category.name}
+                    </option>
+                  ))}
               </select>
             </div>
 
@@ -647,14 +561,17 @@ const ExpensePage = () => {
               <div className={styles.emptyStateIcon}>
                 <DollarSign className="w-8 h-8 text-orange-400" />
               </div>
+
               <p className={styles.emptyStateText}>
                 No expense transactions found
               </p>
+
               <p className={styles.emptyStateSubtext}>
                 {filter === "all"
                   ? "You haven't recorded any expenses yet"
                   : `No ${filter} transactions found`}
               </p>
+
               <button
                 onClick={() => setShowModal(true)}
                 className={styles.addButton}
@@ -676,16 +593,9 @@ const ExpensePage = () => {
         type="expense"
         title="Add New Expense"
         buttonText="Add Expense"
-        categories={[
-          "Food",
-          "Housing",
-          "Transport",
-          "Shopping",
-          "Entertainment",
-          "Utilities",
-          "Healthcare",
-          "Other",
-        ]}
+        categories={categories.filter(
+          (category) => category.type === "expense",
+        )}
         color="orange"
       />
     </div>

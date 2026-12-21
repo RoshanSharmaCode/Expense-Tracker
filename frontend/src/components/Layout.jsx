@@ -305,6 +305,7 @@ const Layout = ({ user, onLogout, onUpdateProfile }) => {
 
   const outletContext = {
     transactions: filteredTransactions,
+    allTransactions: transactions,
     categories,
     addTransaction,
     editTransaction,
