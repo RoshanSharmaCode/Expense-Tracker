@@ -7,12 +7,10 @@ import {
 import {
   GAUGE_COLORS,
   COLORS,
-  INCOME_COLORS,
   EXPENSE_CATEGORY_ICONS,
   INCOME_CATEGORY_ICONS,
 } from "../assets/color";
 import { useOutletContext } from "react-router-dom";
-import axios from "axios";
 import {
   ArrowDown,
   BarChart2,
@@ -45,64 +43,33 @@ import {
 } from "recharts";
 import AddTransactionModal from "../components/Add";
 
-const API_BASE = `${import.meta.env.VITE_API_URL}/api`;
-
-const getAuthHeader = () => {
-  const token =
-    localStorage.getItem("token") ||
-    sessionStorage.getItem("token") ||
-    localStorage.getItem("authToken") ||
-    sessionStorage.getItem("authToken");
-
-  return token ? { Authorization: `Bearer ${token}` } : {};
-};
-
-function toIsoWithClientTime(dateValue) {
-  if (!dateValue) {
-    return new Date().toISOString();
-  }
-
-  if (typeof dateValue === "string" && dateValue.length === 10) {
-    const now = new Date();
-    const hhmmss = now.toTimeString().slice(0, 8);
-    const combined = new Date(`${dateValue}T${hhmmss}`);
-    return combined.toISOString();
-  }
-
-  try {
-    return new Date(dateValue).toISOString();
-  } catch (err) {
-    return new Date().toISOString();
-  }
-}
-
 const Dashboard = () => {
   const {
-    transactions: outletTransactions = [],
+    allTransactions = [],
+    categories = [],
+    addTransaction,
     timeFrame = "monthly",
     setTimeFrame = () => {},
-    refreshTransactions,
   } = useOutletContext();
 
   const [showModal, setShowModal] = useState(false);
   const [gaugeData, setGaugeData] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [overviewMeta, setOverviewMeta] = useState({});
   const [showAllIncome, setShowAllIncome] = useState(false);
   const [showAllExpense, setShowAllExpense] = useState(false);
 
   const [newTransaction, setNewTransaction] = useState({
-    date: new Date().toISOString().split("T")[0],
     description: "",
     amount: "",
     type: "expense",
-    category: "Food",
+    category_id: "",
   });
 
   const timeFrameRange = useMemo(
     () => getTimeFrameRange(timeFrame),
     [timeFrame],
   );
+
   const prevTimeFrameRange = useMemo(
     () => getPreviousTimeFrameRange(timeFrame),
     [timeFrame],
@@ -112,6 +79,9 @@ const Dashboard = () => {
     const transactionDate = new Date(date);
     const startDate = new Date(start);
     const endDate = new Date(end);
+
+    if (Number.isNaN(transactionDate.getTime())) return false;
+
     transactionDate.setHours(0, 0, 0, 0);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
@@ -119,20 +89,30 @@ const Dashboard = () => {
     return transactionDate >= startDate && transactionDate <= endDate;
   };
 
+  // Transactions within the selected timeframe.
   const filteredTransactions = useMemo(
     () =>
-      (outletTransactions || []).filter((t) =>
-        isDateInRange(t.date, timeFrameRange.start, timeFrameRange.end),
+      allTransactions.filter((transaction) =>
+        isDateInRange(
+          transaction.date,
+          timeFrameRange.start,
+          timeFrameRange.end,
+        ),
       ),
-    [outletTransactions, timeFrameRange],
+    [allTransactions, timeFrameRange],
   );
 
+  // Transactions within the previous timeframe.
   const prevFilteredTransactions = useMemo(
     () =>
-      (outletTransactions || []).filter((t) =>
-        isDateInRange(t.date, prevTimeFrameRange.start, prevTimeFrameRange.end),
+      allTransactions.filter((transaction) =>
+        isDateInRange(
+          transaction.date,
+          prevTimeFrameRange.start,
+          prevTimeFrameRange.end,
+        ),
       ),
-    [outletTransactions, prevTimeFrameRange],
+    [allTransactions, prevTimeFrameRange],
   );
 
   const currentTimeFrameData = useMemo(() => {
@@ -147,6 +127,7 @@ const Dashboard = () => {
     return data;
   }, [prevFilteredTransactions]);
 
+  // Gauge values are derived from the selected timeframe.
   useEffect(() => {
     const maxValues = {
       income: Math.max(currentTimeFrameData.income, 5000),
@@ -171,93 +152,62 @@ const Dashboard = () => {
         max: maxValues.savings,
       },
     ]);
-  }, [currentTimeFrameData, timeFrame]);
+  }, [currentTimeFrameData]);
 
-  const displayIncome =
-    timeFrame === "monthly" && typeof overviewMeta.monthlyIncome === "number"
-      ? overviewMeta.monthlyIncome
-      : currentTimeFrameData.income;
-
-  const displayExpenses =
-    timeFrame === "monthly" && typeof overviewMeta.monthlyExpense === "number"
-      ? overviewMeta.monthlyExpense
-      : currentTimeFrameData.expenses;
-
-  const displaySavings =
-    timeFrame === "monthly" && typeof overviewMeta.savings === "number"
-      ? overviewMeta.savings
-      : currentTimeFrameData.savings;
+  const displayIncome = currentTimeFrameData.income;
+  const displayExpenses = currentTimeFrameData.expenses;
+  const displaySavings = currentTimeFrameData.savings;
 
   const expenseChange = useMemo(() => {
     const prev = prevTimeFrameData.expenses;
     const curr = displayExpenses;
+
     if (!prev) {
-      if (!curr) return 0;
-      return 100;
+      return curr ? 100 : 0;
     }
+
     return Math.round(((curr - prev) / prev) * 100);
   }, [prevTimeFrameData, displayExpenses]);
 
+  // Expense distribution for the pie chart.
   const financialOverviewData = useMemo(() => {
-    if (
-      timeFrame === "monthly" &&
-      overviewMeta.expenseDistribution &&
-      Array.isArray(overviewMeta.expenseDistribution) &&
-      overviewMeta.expenseDistribution.length > 0
-    ) {
-      return overviewMeta.expenseDistribution.map((d) => ({
-        name: d.category,
-        value: Math.round(Number(d.amount) || 0),
-      }));
-    }
+    const categoryTotals = {};
 
-    const categories = {};
     filteredTransactions.forEach((transaction) => {
-      if (transaction.type === "expense") {
-        categories[transaction.category] =
-          (categories[transaction.category] || 0) + transaction.amount;
-      }
+      if (transaction.type !== "expense") return;
+
+      const category = transaction.category || "Other";
+
+      categoryTotals[category] =
+        (categoryTotals[category] || 0) + Number(transaction.amount || 0);
     });
 
-    return Object.keys(categories).map((category) => ({
+    return Object.entries(categoryTotals).map(([category, amount]) => ({
       name: category,
-      value: Math.round(categories[category]),
+      value: Math.round(amount),
     }));
-  }, [filteredTransactions, overviewMeta, timeFrame]);
+  }, [filteredTransactions]);
 
-  const serverRecent = overviewMeta.recentTransactions || [];
-  const serverRecentIncome = serverRecent
-    .filter((t) => t.type === "income")
-    .sort((a, b) => new Date(b.date) - new Date(a.date));
-  const serverRecentExpense = serverRecent
-    .filter((t) => t.type === "expense")
-    .sort((a, b) => new Date(b.date) - new Date(a.date));
-
+  // Recent income transactions.
   const incomeTransactions = useMemo(
     () =>
       filteredTransactions
-        .filter((t) => t.type === "income")
+        .filter((transaction) => transaction.type === "income")
         .sort((a, b) => new Date(b.date) - new Date(a.date)),
     [filteredTransactions],
   );
 
+  // Recent expense transactions.
   const expenseTransactions = useMemo(
     () =>
       filteredTransactions
-        .filter((t) => t.type === "expense")
+        .filter((transaction) => transaction.type === "expense")
         .sort((a, b) => new Date(b.date) - new Date(a.date)),
     [filteredTransactions],
   );
 
-  const incomeListForDisplay =
-    timeFrame === "monthly" && serverRecentIncome.length > 0
-      ? serverRecentIncome
-      : incomeTransactions;
-
-  const expenseListForDisplay =
-    timeFrame === "monthly" && serverRecentExpense.length > 0
-      ? serverRecentExpense
-      : expenseTransactions;
+  const incomeListForDisplay = incomeTransactions;
+  const expenseListForDisplay = expenseTransactions;
 
   const displayedIncome = showAllIncome
     ? incomeListForDisplay
@@ -267,144 +217,42 @@ const Dashboard = () => {
     ? expenseListForDisplay
     : expenseListForDisplay.slice(0, 3);
 
-  const fetchDashboardOverview = async () => {
+  // Add transaction using the PostgreSQL API through Layout context.
+  const handleAddTransaction = async () => {
+    const title = newTransaction.description.trim();
+    const amount = Number(newTransaction.amount);
+    const categoryId = Number(newTransaction.category_id);
+
+    if (!title || !Number.isFinite(amount) || amount <= 0 || !categoryId) {
+      return;
+    }
+
     try {
       setLoading(true);
 
-      const res = await axios.get(`${API_BASE}/dashboard`, {
-        headers: getAuthHeader(),
+      await addTransaction({
+        title,
+        amount,
+        category_id: categoryId,
       });
 
-      if (res?.data?.success) {
-        const data = res.data.data;
-
-        const recent = (data.recentTransactions || []).map((item) => {
-          const typeFromServer =
-            item.type || (item.category ? "expense" : "income");
-          const amountNum = Number(item.amount) || 0;
-
-          const isoDate = item.date
-            ? new Date(item.date).toISOString()
-            : item.createdAt
-              ? new Date(item.createdAt).toISOString()
-              : new Date().toISOString();
-
-          return {
-            id: item._id || item.id || Date.now() + Math.random(),
-            date: isoDate,
-            description:
-              item.description ||
-              item.note ||
-              item.title ||
-              (typeFromServer === "income"
-                ? item.source || "Income"
-                : item.category || "Expense"),
-            amount: amountNum,
-            type: typeFromServer,
-            category:
-              item.category ||
-              (typeFromServer === "income" ? "Salary" : "Other"),
-            raw: item,
-          };
-        });
-
-        setOverviewMeta((prev) => ({
-          ...prev,
-          monthlyIncome: Number(data.monthlyIncome || 0),
-          monthlyExpense: Number(data.monthlyExpense || 0),
-          savings:
-            typeof data.savings !== "undefined"
-              ? Number(data.savings)
-              : Number(data.monthlyIncome || 0) -
-                Number(data.monthlyExpense || 0),
-          savingsRate:
-            typeof data.savingsRate !== "undefined" ? data.savingsRate : null,
-          spendByCategory: data.spendByCategory || {},
-          expenseDistribution: data.expenseDistribution || [],
-          recentTransactions: recent,
-        }));
-
-        if (timeFrame === "monthly") {
-          const monthlyIncome = Number(data.monthlyIncome || 0);
-          const monthlyExpense = Number(data.monthlyExpense || 0);
-          const savings =
-            typeof data.savings !== "undefined"
-              ? Number(data.savings)
-              : monthlyIncome - monthlyExpense;
-
-          const maxValues = {
-            income: Math.max(monthlyIncome, 5000),
-            expenses: Math.max(monthlyExpense, 3000),
-            savings: Math.max(Math.abs(savings), 2000),
-          };
-
-          setGaugeData([
-            { name: "Income", value: monthlyIncome, max: maxValues.income },
-            { name: "Spent", value: monthlyExpense, max: maxValues.expenses },
-            { name: "Savings", value: savings, max: maxValues.savings },
-          ]);
-        }
-      } else {
-        console.warn("Dashboard endpoint returned success:false", res?.data);
-      }
-    } catch (err) {
-      console.error(
-        "Failed to fetch dashboard overview:",
-        err?.response || err.message || err,
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleAddTransaction = async () => {
-    if (!newTransaction.description || !newTransaction.amount) return;
-
-    const payload = {
-      date: toIsoWithClientTime(newTransaction.date),
-      description: newTransaction.description,
-      amount: parseFloat(newTransaction.amount),
-      category: newTransaction.category,
-    };
-
-    try {
-      setLoading(true);
-
-      if (newTransaction.type === "income") {
-        await axios.post(`${API_BASE}/income/add`, payload, {
-          headers: getAuthHeader(),
-        });
-      } else {
-        await axios.post(`${API_BASE}/expense/add`, payload, {
-          headers: getAuthHeader(),
-        });
-      }
-
-      await refreshTransactions();
-      await fetchDashboardOverview();
-
       setNewTransaction({
-        date: new Date().toISOString().split("T")[0],
         description: "",
         amount: "",
         type: "expense",
-        category: "Food",
+        category_id: "",
       });
 
       setShowModal(false);
     } catch (error) {
       console.error(
-        "Failed to add Transaction:",
-        error?.response || error.message || error,
+        "Failed to add transaction:",
+        error?.response?.data || error.message || error,
       );
     } finally {
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    fetchDashboardOverview();
-  }, []);
 
   return (
     <div className={dashboardStyles.container}>
@@ -508,17 +356,6 @@ const Dashboard = () => {
                   % of income
                 </span>
               </div>
-              {typeof overviewMeta.savingsRate === "number" && (
-                <span
-                  className={`px-2 py-1 rounded-full text-xs font-medium ${
-                    overviewMeta.savingsRate < 0
-                      ? trendStyles.negativeRate
-                      : trendStyles.positiveRate
-                  }`}
-                >
-                  {overviewMeta.savingsRate}
-                </span>
-              )}
             </div>
           }
         />
@@ -776,6 +613,8 @@ const Dashboard = () => {
         newTransaction={newTransaction}
         setNewTransaction={setNewTransaction}
         handleAddTransaction={handleAddTransaction}
+        type="both"
+        categories={categories}
         loading={loading}
       />
     </div>

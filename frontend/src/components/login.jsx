@@ -1,11 +1,12 @@
 import React, { useState } from "react";
 import { loginStyles } from "../assets/dummyStyles";
 import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 
 const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
-  const [email, setEmail] = useState("");
+  const location = useLocation();
+  const [email, setEmail] = useState(location.state?.email || "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -66,6 +67,7 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
       }
 
       persistAuth(profile, token);
+      navigate("/", { replace: true });
 
       if (typeof onLogin === "function") {
         onLogin(profile, rememberMe, token);
@@ -102,6 +104,11 @@ const Login = ({ onLogin, API_URL = import.meta.env.VITE_API_URL }) => {
         </div>
 
         <div className={loginStyles.formContainer}>
+          {location.state?.message && (
+            <div className="mb-4 rounded-lg bg-green-50 border border-green-200 p-3 text-sm text-green-700">
+              {location.state.message}
+            </div>
+          )}
           {error && (
             <div className={loginStyles.errorContainer}>
               <div className={loginStyles.errorIcon}>
