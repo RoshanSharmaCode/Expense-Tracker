@@ -6,14 +6,15 @@ import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { toast, ToastContainer } from "react-toastify";
 
-const BASE_URL = `${import.meta.env.VITE_API_URL}/api`;
+const API_BASE = `${import.meta.env.VITE_API_URL?.replace(/\/$/, "")}/api/v1`;
 
 Modal.setAppElement("#root");
-// Move PasswordInput component outside of ProfilePage to prevent recreation on every render
+
 const PasswordInput = memo(
   ({ name, label, value, error, showField, onToggle, onChange, disabled }) => (
     <div>
       <label className={profileStyles.passwordLabel}>{label}</label>
+
       <div className={profileStyles.passwordContainer}>
         <input
           type={showField ? "text" : "password"}
@@ -25,9 +26,8 @@ const PasswordInput = memo(
           }`}
           placeholder={`Enter ${label.toLowerCase()}`}
           disabled={disabled}
-          // Add key prop to help React identify the input
-          key={`password-input-${name}`}
         />
+
         <button
           type="button"
           onClick={onToggle}
@@ -41,6 +41,7 @@ const PasswordInput = memo(
           )}
         </button>
       </div>
+
       {error && <p className={profileStyles.errorText}>{error}</p>}
     </div>
   ),
@@ -50,32 +51,42 @@ PasswordInput.displayName = "PasswordInput";
 
 const Profile = ({ onUpdateProfile, onLogout }) => {
   const navigate = useNavigate();
+
   const [user, setUser] = useState({
     name: "",
     email: "",
-    joinDate: "",
   });
+
   const [editMode, setEditMode] = useState(false);
   const [tempUser, setTempUser] = useState({ ...user });
   const [showPasswordModal, setShowPasswordModal] = useState(false);
+
   const [passwordData, setPasswordData] = useState({
     current: "",
     new: "",
     confirm: "",
   });
+
   const [showPassword, setShowPassword] = useState({
     current: false,
     new: false,
     confirm: false,
   });
+
   const [passwordErrors, setPasswordErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
-  const getAuthToken = useCallback(() => localStorage.getItem("token"), []);
+  // Support both localStorage and sessionStorage authentication.
+  const getAuthToken = useCallback(
+    () => localStorage.getItem("token") || sessionStorage.getItem("token"),
+    [],
+  );
 
+  // Centralized API request handler.
   const handleApiRequest = useCallback(
     async (method, endpoint, data = null) => {
       const token = getAuthToken();
+
       if (!token) {
         navigate("/login");
         return null;
@@ -83,43 +94,48 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
 
       try {
         setLoading(true);
+
         const config = {
           method,
-          url: `${BASE_URL}${endpoint}`,
+          url: `${API_BASE}${endpoint}`,
           headers: {
             Authorization: `Bearer ${token}`,
           },
         };
 
-        if (data) config.data = data;
+        if (data !== null) {
+          config.data = data;
+        }
+
         const response = await axios(config);
         return response.data;
       } catch (error) {
         console.error(`${method} request error:`, error);
-        if (error.message?.status === 401) {
-          navigate("/login");
-        }
         throw error;
       } finally {
         setLoading(false);
       }
     },
-    [getAuthToken, navigate],
+    [getAuthToken, navigate, onLogout],
   );
 
+  // Fetch current logged-in user.
   useEffect(() => {
     const fetchUserData = async () => {
       try {
-        const data = await handleApiRequest("get", "/user/me");
-        if (data) {
-          const userData = data.user || data;
-          setUser(userData);
-          setTempUser(userData);
+        const data = await handleApiRequest("get", "/users/me");
+
+        if (data?.user) {
+          setUser(data.user);
+          setTempUser(data.user);
         }
       } catch (error) {
-        toast.error("Failed to load user data");
+        toast.error(
+          error.response?.data?.message || "Failed to load user data",
+        );
       }
     };
+
     fetchUserData();
   }, [handleApiRequest]);
 
@@ -130,21 +146,25 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
 
   const handlePasswordChange = useCallback((e) => {
     const { name, value } = e.target;
+
     setPasswordData((prev) => ({ ...prev, [name]: value }));
-    // Clear error for this field when user starts typing
     setPasswordErrors((prev) => ({ ...prev, [name]: "" }));
   }, []);
 
-  // Password visibility toggle
   const togglePasswordVisibility = useCallback((field) => {
     setShowPassword((prev) => ({ ...prev, [field]: !prev[field] }));
   }, []);
 
+  // Update profile.
   const handleSaveProfile = async () => {
     try {
-      const data = await handleApiRequest("put", "/user/profile", tempUser);
-      if (data) {
-        const updatedUser = data.user || data;
+      const data = await handleApiRequest("post", "/users/profile", {
+        name: tempUser.name.trim(),
+        email: tempUser.email.trim(),
+      });
+
+      if (data?.user) {
+        const updatedUser = data.user;
 
         setUser(updatedUser);
         setTempUser(updatedUser);
@@ -161,42 +181,59 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
     }
   };
 
-  const handleCancleEdit = useCallback(() => {
+  const handleCancelEdit = useCallback(() => {
     setTempUser(user);
     setEditMode(false);
   }, [user]);
 
+  // Validate password fields before making the request.
   const validatePassword = useCallback(() => {
     const errors = {};
-    if (!passwordData.current) errors.current = "Current password is required";
+
+    if (!passwordData.current) {
+      errors.current = "Current password is required";
+    }
+
     if (!passwordData.new) {
       errors.new = "New password is required";
     } else if (passwordData.new.length < 8) {
       errors.new = "Password must be at least 8 characters";
     }
+
     if (passwordData.new !== passwordData.confirm) {
       errors.confirm = "Passwords do not match";
     }
+
     setPasswordErrors(errors);
     return Object.keys(errors).length === 0;
   }, [passwordData]);
 
+  // Change password.
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
+
     if (!validatePassword()) return;
 
     try {
-      await handleApiRequest("put", "/user/password", {
+      await handleApiRequest("post", "/users/password", {
         currentPassword: passwordData.current,
         newPassword: passwordData.new,
       });
 
       toast.success("Password changed successfully!");
-      setShowPasswordModal(false);
-      setPasswordData({ current: "", new: "", confirm: "" });
-      setPasswordErrors({});
 
-      setShowPassword({ current: false, new: false, confirm: false });
+      setShowPasswordModal(false);
+      setPasswordData({
+        current: "",
+        new: "",
+        confirm: "",
+      });
+      setPasswordErrors({});
+      setShowPassword({
+        current: false,
+        new: false,
+        confirm: false,
+      });
     } catch (error) {
       toast.error(
         error.response?.data?.message || "Failed to change the password",
@@ -206,7 +243,7 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
 
   const handleLogout = useCallback(() => {
     onLogout?.();
-    navigate("/signup");
+    navigate("/login");
   }, [onLogout, navigate]);
 
   const closePasswordModal = useCallback(() => {
@@ -248,13 +285,16 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
           <div className={profileStyles.avatar}>
             <User className="w-12 h-12 text-white" />
           </div>
+
           <h1 className={profileStyles.userName}>
             {user.name || "Loading..."}
           </h1>
+
           <p className={profileStyles.userEmail}>
             {user.email || "Loading..."}
           </p>
         </div>
+
         <div className={profileStyles.content}>
           <div className={profileStyles.grid}>
             <div className={profileStyles.card}>
@@ -263,6 +303,7 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
                   <User className={profileStyles.icon} />
                   Personal Information
                 </h2>
+
                 {!editMode && (
                   <button
                     onClick={() => setEditMode(true)}
@@ -273,10 +314,12 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
                   </button>
                 )}
               </div>
+
               {editMode ? (
                 <div className="space-y-4">
                   <div>
                     <label className={profileStyles.label}>Full Name</label>
+
                     <input
                       type="text"
                       name="name"
@@ -289,6 +332,7 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
 
                   <div>
                     <label className={profileStyles.label}>Email Address</label>
+
                     <input
                       type="email"
                       name="email"
@@ -309,7 +353,7 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
                     </button>
 
                     <button
-                      onClick={handleCancleEdit}
+                      onClick={handleCancelEdit}
                       className={profileStyles.buttonSecondary}
                       disabled={loading}
                     >
@@ -331,6 +375,7 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
                 </div>
               )}
             </div>
+
             <div className={profileStyles.card}>
               <h2 className={profileStyles.cardTitle}>
                 <Lock className={profileStyles.icon} />
@@ -342,6 +387,7 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
                   <div>
                     <p className={profileStyles.securityText}>Password</p>
                   </div>
+
                   <button
                     onClick={() => setShowPasswordModal(true)}
                     className={profileStyles.changeButton}
@@ -370,13 +416,13 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
         contentLabel="Change Password"
         className="modal"
         overlayClassName="modal-overlay"
-        // Prevent unnecessary re-renders
         shouldCloseOnOverlayClick={!loading}
         shouldCloseOnEsc={!loading}
       >
         <div className={profileStyles.modalContent}>
           <div className={profileStyles.modalHeader}>
             <h3 className={profileStyles.modalTitle}>Change Password</h3>
+
             <button
               onClick={closePasswordModal}
               className="text-gray-500 hover:text-gray-800 disabled:opacity-50"
@@ -428,6 +474,7 @@ const Profile = ({ onUpdateProfile, onLogout }) => {
               >
                 {loading ? "Updating..." : "Update Password"}
               </button>
+
               <button
                 type="button"
                 onClick={closePasswordModal}
