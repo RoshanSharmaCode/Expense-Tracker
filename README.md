@@ -4,18 +4,20 @@ A full-stack expense tracking application built with React, Node.js, Express, an
 
 ## Live Demo
 
-- **Frontend:** https://expense-tracker-tau-roan-42.vercel.app
-- **Backend API:** https://expense-tracker-api-yzww.onrender.com
+- **Frontend:** [https://expense-tracker-tau-roan-42.vercel.app](https://expense-tracker-tau-roan-42.vercel.app)
+- **Backend API:** [https://expense-tracker-api-yzww.onrender.com](https://expense-tracker-api-yzww.onrender.com)
 
 ## Tech Stack
 
 ### Frontend
+
 - React
 - Vite
 - JavaScript
 - CSS
 
 ### Backend
+
 - Node.js
 - Express.js
 - PostgreSQL
@@ -25,10 +27,12 @@ A full-stack expense tracking application built with React, Node.js, Express, an
 - Zod
 
 ### Database
+
 - PostgreSQL
 - Neon
 
 ### Deployment
+
 - Vercel — Frontend
 - Render — Backend
 - Neon — Database hosting
@@ -80,6 +84,20 @@ The application follows a client-server architecture.
 - The backend handles authentication, request validation, business logic, and database operations.
 - PostgreSQL stores user, category, and transaction data.
 - The frontend and backend are deployed independently.
+
+## API Overview
+
+The backend exposes versioned REST API endpoints under `/api/v1`.
+
+| Route Prefix | Description |
+|---|---|
+| `/api/v1/users` | User authentication and account operations |
+| `/api/v1/category` | Predefined transaction categories |
+| `/api/v1/transactions` | Transaction management and financial summaries |
+
+The API also exposes a root endpoint (`GET /`) to check whether the server is running.
+
+See [API Documentation](docs/API.md) for detailed endpoint information.
 
 ## Database
 
@@ -142,7 +160,7 @@ npm install
 Create a `.env` file inside `frontend/`:
 
 ```env
-VITE_API_URL=http://localhost:10000
+VITE_API_URL=http://localhost:3000
 ```
 
 Start the frontend:
