@@ -6,7 +6,7 @@ The application uses PostgreSQL as its relational database.
 
 The backend connects to PostgreSQL using the `pg` (node-postgres) library and a connection pool. SQL queries are executed directly without an ORM.
 
-The database contains three main tables:
+The database contains three tables:
 
 - `users`
 - `categories`
@@ -14,43 +14,39 @@ The database contains three main tables:
 
 ## Database Relationships
 
-The logical relationships between the tables are:
-
-- A user can have multiple transactions.
-- Each transaction belongs to one user.
-- Each transaction references one category.
-- Categories are predefined and shared across all users.
-
 ```mermaid
 erDiagram
     USERS ||--o{ TRANSACTIONS : creates
     CATEGORIES ||--o{ TRANSACTIONS : classifies
 
     USERS {
-        uuid id
-        string name
-        string email
-        string password
+        uuid id PK
+        varchar name
+        varchar email UK
+        varchar password
         timestamp created_at
     }
 
     CATEGORIES {
-        int id
-        string name
-        string type
+        integer id PK
+        varchar name
+        varchar type
     }
 
     TRANSACTIONS {
-        int id
-        uuid user_id
-        int category_id
-        string title
-        decimal amount
+        integer id PK
+        uuid user_id FK
+        integer category_id FK
+        varchar title
+        numeric amount
         timestamp created_at
     }
 ```
 
-*Note: The diagram illustrates the logical structure. Confirm the actual column types and constraints against the database schema.*
+- One user can have multiple transactions.
+- Each transaction belongs to one user.
+- Each transaction references one category.
+- Categories are predefined and shared across all users.
 
 ## Tables
 
@@ -58,13 +54,17 @@ erDiagram
 
 Stores registered user account information.
 
-| Column | Purpose |
-|---|---|
-| `id` | User identifier |
-| `name` | User's name |
-| `email` | User's email address |
-| `password` | Hashed password |
-| `created_at` | Account creation timestamp |
+| Column | Data Type | Constraints |
+|---|---|---|
+| `id` | UUID | Primary key, generated using `gen_random_uuid()` |
+| `name` | VARCHAR(100) | NOT NULL |
+| `email` | VARCHAR(255) | NOT NULL, UNIQUE |
+| `password` | VARCHAR(255) | NOT NULL |
+| `created_at` | TIMESTAMP | Defaults to `CURRENT_TIMESTAMP` |
+
+**Indexes and constraints:**
+- `users_pkey`: Primary key on `id`.
+- `users_email_key`: Unique constraint on `email`.
 
 Passwords are hashed using bcrypt before being stored.
 
@@ -72,34 +72,44 @@ Passwords are hashed using bcrypt before being stored.
 
 Stores predefined transaction categories.
 
-| Column | Purpose |
-|---|---|
-| `id` | Category identifier |
-| `name` | Category name |
-| `type` | Transaction type (`income` or `expense`) |
+| Column | Data Type | Constraints |
+|---|---|---|
+| `id` | INTEGER | Primary key, auto-incrementing |
+| `name` | VARCHAR(100) | NOT NULL |
+| `type` | VARCHAR(20) | NOT NULL, defaults to `expense` |
 
-Categories are global and shared across users. Users can retrieve the available categories, but the application does not expose category creation or modification endpoints.
+**Constraints:**
+- `categories_pkey`: Primary key on `id`.
+- `categories_type_check`: Allows only `income` or `expense`.
+
+Categories are global and shared across users. The application exposes an endpoint to retrieve categories but does not expose category creation or modification endpoints.
 
 ### 3. Transactions
 
 Stores income and expense records.
 
-| Column | Purpose |
-|---|---|
-| `id` | Transaction identifier |
-| `user_id` | User who owns the transaction |
-| `category_id` | Referenced category |
-| `title` | Transaction title |
-| `amount` | Transaction amount |
-| `created_at` | Transaction creation timestamp |
+| Column | Data Type | Constraints |
+|---|---|---|
+| `id` | INTEGER | Primary key, auto-incrementing |
+| `user_id` | UUID | NOT NULL, foreign key referencing `users(id)` |
+| `category_id` | INTEGER | NOT NULL, foreign key referencing `categories(id)` |
+| `title` | VARCHAR(255) | NOT NULL |
+| `amount` | NUMERIC(10,2) | NOT NULL, must be greater than zero |
+| `created_at` | TIMESTAMP | NOT NULL, defaults to `CURRENT_TIMESTAMP` |
 
-The category's `type` determines whether a transaction contributes to income or expense totals.
+**Indexes and constraints:**
+- `transactions_pkey`: Primary key on `id`.
+- `idx_transactions_category_id`: Index on `category_id`.
+- `idx_transactions_user_id`: Index on `user_id`.
+- `transactions_amount_check`: Ensures `amount > 0`.
+- `transactions_user_id_fkey`: Foreign key referencing `users(id)`.
+- `transactions_category_id_fkey`: Foreign key referencing `categories(id)`.
 
 ## Financial Calculations
 
 ### Overall Summary
 
-The backend calculates:
+The backend calculates the user's financial summary using:
 
 ```text
 Balance = Total Income - Total Expenses
@@ -107,7 +117,7 @@ Balance = Total Income - Total Expenses
 
 Income and expenses are calculated by joining `transactions` with `categories` and grouping amounts according to the category type.
 
-`COALESCE` is used to return zero when there are no matching transactions.
+`COALESCE` ensures that missing totals are returned as zero.
 
 ### Monthly Summary
 
@@ -133,12 +143,14 @@ Creating a transaction uses an explicit PostgreSQL transaction:
 6. Execute `ROLLBACK` if an error occurs before committing.
 7. Release the database client.
 
-This ensures the transaction creation and its associated summary calculation are handled within the same database transaction.
+This keeps transaction creation and its associated summary calculation within the same database transaction.
 
 ## Security and Data Isolation
 
 - SQL queries use parameterized values to reduce SQL injection risks.
 - Transaction queries are scoped to the authenticated user's ID.
+- Foreign keys maintain references between users, categories, and transactions.
+- Database constraints enforce valid amounts and category types.
 - Passwords are stored as bcrypt hashes rather than plaintext.
 - Authentication is enforced through JWT-protected routes.
 
